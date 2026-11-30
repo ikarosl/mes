@@ -1,1 +1,2 @@
 * text=auto eol=lf
+infra/scripts/fix-clodop-hosts.bat text eol=crlf
