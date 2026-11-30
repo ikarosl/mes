@@ -2,10 +2,6 @@ import type { PageQuery, VersionedCommand } from './common.js';
 import type { UserOption } from './system.js';
 import type { JsonTableData } from './template.js';
 import type { DemandCorrectionApprovalSnapshot } from './production/demand-correction.js';
-import type {
-  BatchCloseoutApprovalSnapshot,
-  BatchCloseoutApprovalDisplaySnapshot,
-} from './production/closeout.js';
 
 export type ApprovalFlowVersionStatus = 'draft' | 'published' | 'discarded';
 export type ApprovalInstanceStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
@@ -31,8 +27,7 @@ export type ApprovalActionType =
   'submitted' | 'approved' | 'rejected' | 'withdrawn' | 'assignment_blocked' | 'reassigned';
 export type ApprovalListScope = 'todo' | 'mine' | 'all';
 export type ApprovalBlockedReason = 'no_eligible_assignee';
-export type ApprovalSubjectType =
-  'product' | 'production_demand_correction' | 'production_batch_closeout';
+export type ApprovalSubjectType = 'product' | 'production_demand_correction';
 
 export interface ApprovalSceneItem {
   code: string;
@@ -41,6 +36,8 @@ export interface ApprovalSceneItem {
   description: string;
   businessAssigneeSources: ApprovalBusinessAssigneeSource[];
   requiredFinalAssigneeSourceCode: string | null;
+  isEnabled: boolean;
+  definitionVersion: number | null;
   configured: boolean;
   activeFlowVersion: number | null;
 }
@@ -72,6 +69,8 @@ export interface ApprovalFlowDetail {
   requiredFinalAssigneeSourceCode: string | null;
   sceneCode: string;
   name: string;
+  isEnabled: boolean;
+  definitionVersion: number | null;
   published: ApprovalFlowVersion | null;
   draft: ApprovalFlowVersion | null;
 }
@@ -85,6 +84,17 @@ export interface SaveApprovalFlowDraft {
 }
 export interface PublishApprovalFlowCommand extends VersionedCommand {
   draftId: string;
+}
+export interface SetApprovalFlowEnabledCommand {
+  isEnabled: boolean;
+  /** 未建立流程定义时显式为 null；已有定义必须提交其并发版本。 */
+  version: number | null;
+}
+/** 免审直接生效时没有申请 ID；待审结果始终引用真实审批申请。 */
+export interface ApprovalSubmissionResult {
+  subjectId: string;
+  approvalInstanceId: string | null;
+  status: 'pending' | 'approved';
 }
 export interface ApprovalInstanceQuery extends PageQuery {
   scope?: ApprovalListScope;
@@ -123,10 +133,8 @@ export interface BomApprovalSnapshot {
   }[];
 }
 /** 已接入场景的受审快照联合；新增场景时扩展此类型及对应前端详情展示。 */
-export type ApprovalSubjectSnapshot =
-  BomApprovalSnapshot | DemandCorrectionApprovalSnapshot | BatchCloseoutApprovalSnapshot;
-export type ApprovalSubjectDisplaySnapshot =
-  BomApprovalSnapshot | DemandCorrectionApprovalSnapshot | BatchCloseoutApprovalDisplaySnapshot;
+export type ApprovalSubjectSnapshot = BomApprovalSnapshot | DemandCorrectionApprovalSnapshot;
+export type ApprovalSubjectDisplaySnapshot = BomApprovalSnapshot | DemandCorrectionApprovalSnapshot;
 
 export interface ApprovalInstanceStep extends ApprovalAssignee {
   resolvedAssigneeUserId: string | null;

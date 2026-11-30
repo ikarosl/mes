@@ -7,8 +7,6 @@ import type {
   ProductionBatchItem,
   ProductionBatchQuery,
   ProductionBatchStartRecord,
-  ProductionBatchStepRecords,
-  ProductionStepCommandResult,
   UpdateProductionBatchPayload,
   WorkOrderDetail,
   WorkOrderItem,
@@ -35,6 +33,11 @@ export interface WorkOrderUpdateContext {
 
 export interface ProductionBatchUpdateContext {
   ownerId: string | null;
+  productId: string;
+  orderType: ProductionBatchItem['orderType'];
+  routeId: string | null;
+  isUnusedDraft: boolean;
+  version: number;
 }
 
 export abstract class ProductionRepository {
@@ -85,7 +88,6 @@ export abstract class ProductionRepository {
   ): Promise<WorkOrderDetail>;
   abstract listBatches(query: ProductionBatchQuery): Promise<PageResult<ProductionBatchItem>>;
   abstract getBatch(id: string): Promise<ProductionBatchDetail>;
-  abstract getBatchStepRecords(id: string): Promise<ProductionBatchStepRecords>;
   abstract getBatchStartRecord(id: string): Promise<ProductionBatchStartRecord | null>;
   abstract getBatchCancellationCheck(id: string): Promise<ProductionBatchCancellationCheck>;
   abstract withBatchCreationTransaction<T>(
@@ -95,8 +97,6 @@ export abstract class ProductionRepository {
   abstract createBatch(
     workOrderId: string,
     payload: CreateProductionBatchPayload,
-    route: ProcessRouteSnapshot | null,
-    stepOverrides: ResolvedBatchStepOverride[],
     audit: CommandContext,
   ): Promise<ProductionBatchDetail>;
   abstract withBatchUpdateTransaction<T>(
@@ -108,20 +108,17 @@ export abstract class ProductionRepository {
     payload: UpdateProductionBatchPayload,
     audit: CommandContext,
   ): Promise<ProductionBatchDetail>;
+  abstract releaseBatch(
+    id: string,
+    version: number,
+    route: ProcessRouteSnapshot | null,
+    stepOverrides: ResolvedBatchStepOverride[],
+    audit: CommandContext,
+  ): Promise<ProductionBatchDetail>;
   abstract cancelBatch(
     id: string,
     version: number,
     reason: string,
     audit: CommandContext,
   ): Promise<ProductionBatchDetail>;
-  abstract updateBatchStepExecution(
-    batchId: string,
-    recordId: string,
-    payload: import('@company/contracts').UpdateBatchStepExecutionPayload,
-    actualSop:
-      { id: string; fileName: string; objectKey: string; versionNo: string } | null | undefined,
-    audit: CommandContext,
-  ): Promise<ProductionStepCommandResult>;
-  abstract getBatchProductId(batchId: string): Promise<string>;
-  abstract getWorkOrderProductId(workOrderId: string): Promise<string>;
 }

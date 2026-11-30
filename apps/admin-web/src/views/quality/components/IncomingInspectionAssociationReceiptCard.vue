@@ -1,3 +1,4 @@
+<!-- @deprecated 来料分组候选已停用，保留旧实现但不再挂载。 -->
 <template>
   <article
     class="association-receipt-card"
@@ -28,7 +29,7 @@
           size="small"
           type="danger"
           effect="plain"
-          >{{ RECEIPT_ROUND_STATUS_LABELS.voided }}</el-tag
+          >{{ RECEIPT_LINE_STAGE_LABELS.voided }}</el-tag
         >
         <span
           v-if="showAssociation"
@@ -58,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { RECEIPT_ROUND_STATUS_LABELS } from '@company/constants';
+import { RECEIPT_LINE_STAGE_LABELS } from '@company/constants';
 import type { QualityIncomingInspectionReceiptItem } from '@company/contracts';
 
 defineOptions({ name: 'IncomingInspectionAssociationReceiptCard' });

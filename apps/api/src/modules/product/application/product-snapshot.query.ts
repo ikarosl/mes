@@ -42,9 +42,7 @@ export interface ProcessRouteStepSnapshot {
   stepCode: string;
   stepName: string;
   description: string | null;
-  defaultOwnerId: string | null;
   sop: { id: string; fileName: string; objectKey: string; versionNo: string } | null;
-  needInspection: boolean;
 }
 
 export interface ProcessRouteSnapshot {
@@ -55,10 +53,10 @@ export interface ProcessRouteSnapshot {
   steps: ProcessRouteStepSnapshot[];
 }
 
-export interface EnabledSopFileSnapshot {
+/** 草稿显示所选路线身份，不授予当前下达资格。 */
+export interface ProcessRouteDisplayReference {
   id: string;
-  fileName: string;
-  objectKey: string;
+  routeCode: string;
   versionNo: string;
 }
 
@@ -74,6 +72,11 @@ export type ProductQueryResult<T> = { status: 'success'; value: T } | ProductQue
 
 /** 生产编排的公共读取边界。返回稳定的结果联合，绝不返回模块内部错误。 */
 export abstract class ProductSnapshotQuery {
+  /** 冻结路线的历史工序身份；允许停用或软删除，不授予新增生产资格。 */
+  abstract getHistoricalRouteStepProcessId(routeStepId: string): Promise<string | null>;
+  abstract listProcessRouteDisplayReferencesByIds(
+    routeIds: string[],
+  ): Promise<ProcessRouteDisplayReference[]>;
   abstract listInventoryItemReferencesByIds(itemIds: string[]): Promise<InventoryItemReference[]>;
   abstract listInventoryItemDisplayReferencesByIds(
     itemIds: string[],
@@ -81,13 +84,8 @@ export abstract class ProductSnapshotQuery {
   abstract getProductionProduct(
     productId: string,
   ): Promise<ProductQueryResult<ProductionProductSnapshot>>;
-  abstract getBomSnapshot(productId: string): Promise<ProductQueryResult<ProductBomSnapshot>>;
   /** 工单选版资格：已批准 BOM 的当前读；不依赖工艺路线。 */
   abstract getApprovedBomSnapshot(
     productId: string,
   ): Promise<ProductQueryResult<ProductBomSnapshot>>;
-  abstract getRouteSnapshot(routeId: string): Promise<ProductQueryResult<ProcessRouteSnapshot>>;
-  abstract getEnabledSopFileSnapshot(
-    fileId: string,
-  ): Promise<ProductQueryResult<EnabledSopFileSnapshot>>;
 }

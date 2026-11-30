@@ -23,11 +23,13 @@
         type="error"
         :closable="false"
       />
-      <el-alert
-        v-if="command.status.value !== 'idle'"
-        title="创建结果尚未确认，输入已锁定。请重试原操作或先核对采购单记录。"
-        type="warning"
-        :closable="false"
+      <SubmissionRecoveryNotice
+        :status="command.status.value"
+        :busy="command.busy.value"
+        records-label="采购单记录"
+        allow-restart
+        @retry="command.retry"
+        @restart="command.discard"
       />
       <div class="order-context">
         <template v-if="order">
@@ -98,12 +100,12 @@
           </div>
           <InlineHint v-if="reason">
             <template v-if="reason === 'excess_purchase'"
-              >记录<strong>已有到货补购</strong>及采购约定，不新增到货；原到货的质检、定稿和入退库独立办理。</template
+              >记录<strong>已有到货补购</strong>及采购约定，不新增到货；原到货的检验报告、实际入库和其他处理独立办理。</template
             >
             <template v-else
-              >补发须登记<strong>新到货</strong>并重新质检入库；原货实际退回另行办理。</template
+              >补发须独立登记<strong>新到货</strong>；检验报告与实际入库分别办理。</template
             >
-            请结合可入库、已入库及退回数量核对{{
+            请结合供应商约定及实际情况核对{{
               reason === 'excess_purchase' ? '补购量' : '约定补发量'
             }}。
           </InlineHint>
@@ -299,15 +301,9 @@
         @click="close"
         >取消</el-button
       >
+
       <el-button
-        v-if="command.status.value === 'pending'"
-        type="primary"
-        :loading="command.busy.value"
-        @click="command.retry"
-        >重试原操作</el-button
-      >
-      <el-button
-        v-else-if="!isExcessSource"
+        v-if="command.status.value === 'idle' && !isExcessSource"
         type="primary"
         :disabled="!canSave"
         :loading="command.busy.value || submittingCheck"
@@ -334,6 +330,7 @@
 </template>
 
 <script setup lang="ts">
+import SubmissionRecoveryNotice from '../../../components/SubmissionRecoveryNotice.vue';
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import type { PurchaseOrderSupplementReason } from '@company/contracts';
 import {
@@ -362,7 +359,7 @@ import type { RelatedSupplementLocation } from '../purchase-order-location';
 
 defineOptions({ name: 'PurchaseOrderSupplementDialog' });
 const emit = defineEmits<{
-  saved: [string];
+  saved: [purchaseOrderId: string, originOrderId: string];
   'related-navigate': [RelatedSupplementLocation];
   'source-order': [{ orderId: string; reason?: PurchaseOrderSupplementReason }];
 }>();
@@ -389,7 +386,7 @@ const {
   removeLine,
   refreshOrder,
   save,
-} = usePurchaseOrderSupplement((id) => emit('saved', id));
+} = usePurchaseOrderSupplement((id) => emit('saved', id, order.value?.id ?? id));
 const isExcessSource = computed(() => order.value?.supplementReason === 'excess_purchase');
 const originTarget = computed(() => excessSupplementOrigin(order.value));
 const picker = ref<InstanceType<typeof PurchaseOrderSupplementPickerDialog>>();

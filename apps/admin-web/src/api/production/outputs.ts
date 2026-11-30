@@ -1,84 +1,53 @@
 import type {
-  ProductionApprovalResult,
-  ProductionOutputDetail,
-  SaveProductionOutputPayload,
-  ReviewProductionOutputMaterialPayload,
-  SubmitProductionOutputPayload,
-  BeginProductionOutputCorrectionPayload,
-  ProductionOutputCommandResult,
+  CreateProductionOutputInboundPayload,
+  InventoryInboundBatchCandidate,
+  PageResult,
+  ProductionOutputInboundResult,
+  ProductionOutputItem,
+  ProductionOutputQuery,
+  RevokeProductionOutputPayload,
 } from '@company/contracts';
 import { IDEMPOTENCY_KEY_HEADER } from '@company/request';
-import { request } from './request';
+import { request, type ReadRequestOptions } from './request';
 
 export const productionOutputsApi = {
-  getProductionOutput: (id: string): Promise<ProductionOutputDetail> =>
-    request<ProductionOutputDetail>({
-      url: `/production/batches/${id}/output`,
-      skipErrorHandling: true,
-    }),
-
-  reviewProductionOutputMaterial: (
-    id: string,
-    data: ReviewProductionOutputMaterialPayload,
-    idempotencyKey: string,
-  ): Promise<ProductionOutputCommandResult> =>
-    request<ProductionOutputCommandResult>({
-      url: `/production/batches/${id}/output/material-review`,
+  list: (
+    params: ProductionOutputQuery,
+    options: ReadRequestOptions = {},
+  ): Promise<PageResult<ProductionOutputItem>> =>
+    request({ ...options, url: '/production/outputs', params }),
+  revoke: (
+    outputId: string,
+    data: RevokeProductionOutputPayload,
+    key: string,
+  ): Promise<ProductionOutputItem> =>
+    request({
+      url: `/production/outputs/${outputId}/actions/revoke`,
       method: 'POST',
       data,
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-      skipErrorHandling: true,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: key },
     }),
-
-  saveProductionOutput: (
-    id: string,
-    data: SaveProductionOutputPayload,
-    idempotencyKey: string,
-  ): Promise<ProductionOutputCommandResult> =>
-    request<ProductionOutputCommandResult>({
-      url: `/production/batches/${id}/output/draft`,
+  inbound: (
+    batchId: string,
+    data: CreateProductionOutputInboundPayload,
+    key: string,
+  ): Promise<ProductionOutputInboundResult> =>
+    request({
+      url: `/production/batches/${batchId}/output-inbounds`,
       method: 'POST',
       data,
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-      skipErrorHandling: true,
+      headers: { [IDEMPOTENCY_KEY_HEADER]: key },
     }),
-
-  submitProductionOutput: (
-    id: string,
-    data: SubmitProductionOutputPayload,
-    idempotencyKey: string,
-  ): Promise<ProductionApprovalResult> =>
-    request<ProductionApprovalResult>({
-      url: `/production/batches/${id}/output/submit`,
-      method: 'POST',
-      data,
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-      skipErrorHandling: true,
-    }),
-
-  beginProductionOutputCorrection: (
-    id: string,
-    data: BeginProductionOutputCorrectionPayload,
-    idempotencyKey: string,
-  ): Promise<ProductionOutputCommandResult> =>
-    request<ProductionOutputCommandResult>({
-      url: `/production/batches/${id}/output/corrections`,
-      method: 'POST',
-      data,
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-      skipErrorHandling: true,
-    }),
-
-  cancelProductionOutputCorrection: (
-    id: string,
-    version: number,
-    idempotencyKey: string,
-  ): Promise<ProductionOutputCommandResult> =>
-    request<ProductionOutputCommandResult>({
-      url: `/production/batches/${id}/output/corrections/cancel`,
-      method: 'POST',
-      data: { version },
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-      skipErrorHandling: true,
-    }),
+  batchCandidates: (
+    params: {
+      productionBatchId: string;
+      productId: string;
+      unit: string;
+      keyword?: string;
+      page: number;
+      pageSize: number;
+    },
+    options: ReadRequestOptions = {},
+  ): Promise<PageResult<InventoryInboundBatchCandidate>> =>
+    request({ ...options, url: '/warehouse/production-output-inbound-batch-candidates', params }),
 };

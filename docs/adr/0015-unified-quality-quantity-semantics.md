@@ -1,10 +1,15 @@
 # ADR-0015：统一质检数量与放行语义
 
+> 仓库简化实验中的来料数量、放行、处置授权与补单门槛按 [ADR-0028](0028-independent-warehouse-receipt-and-inspection.md#取代范围) 的明确范围取代。以下保留本决策的历史理由与其余有效边界。
+
+
+> 实验分支取代范围见 [ADR-0027](0027-tracking-card-workbench-and-terminal-output.md)：本文涉及的旧生产执行、成品质检、结案与成品授权部分只保留决策背景；采购来料、任务用料等未被取代部分继续有效。
+
 本 ADR 涉及补单承接、分配采购归属及其取消／继续办理资格的条款，在 [ADR-0023](0023-supplement-source-and-receipt-ownership.md) 明确范围内被取代；其余业务边界继续有效。
 
 本文取代关系中保留的 ADR-0013 逐行供应商规则，由 [ADR-0026](0026-purchase-order-supplier-and-amounts.md) 的采购主单唯一供应商取代；检验、正式授权及实际入库的职责不变。
 
-状态：Accepted，成品 C/R/S 部分由 [ADR-0019](0019-finished-inspection-measurement-simplification.md) 精确取代。本文保留检验事实、来源数量授权与实际入库分离的跨模块决策及取代关系。当前完整规则分别由 [Quality 成品检验](../../apps/api/src/modules/quality/docs/finished-inspections.md)、[Procurement 来料正式清单](../../apps/api/src/modules/procurement/docs/receipt-acceptance.md)和 [Production 结案](../../apps/api/src/modules/production/docs/database/production-termination.md)维护，统一事实结构见 [Quality 模型](../../apps/api/src/modules/quality/docs/unified-inspection-model.md)。入库授权、库批分离及成品执行方式由 [ADR-0016](0016-inbound-authorizations-and-stock-batches.md) 调整；未完成验收及正式测试见[路线图](../roadmap.md)。
+状态：Accepted，成品 C/R/S 部分由 [ADR-0019](0019-finished-inspection-measurement-simplification.md) 精确取代。本文保留检验事实、来源数量授权与实际入库分离的跨模块决策及取代关系。当前完整规则分别由 [实验分支取代方案](0027-tracking-card-workbench-and-terminal-output.md)、[仓库实验取代边界](0028-independent-warehouse-receipt-and-inspection.md#取代范围)和 [Production 结案](../../apps/api/src/modules/production/docs/database/production-termination.md)维护，统一事实结构见 [Quality 模型](../../apps/api/src/modules/quality/docs/unified-inspection-model.md)。入库授权、库批分离及成品执行方式由 [ADR-0016](0016-inbound-authorizations-and-stock-batches.md) 调整；未完成验收及正式测试见[路线图](../roadmap.md)。
 
 ## 统一职责与数量定义
 
@@ -16,7 +21,7 @@
 - `C`：来料由库管核实的整批未处置实物量，不是检后可用量；成品质检不测量 C。
 - `A`：本次正式清单分配的可入数量；不是本次实际入库量。
 
-**成品剩余复检范围**：部分类别已入库后，新复检针对全部剩余送检实物所在轮次，已入部分不重新检查。发起复检时固定历史已入基准并冻结剩余入库资格，保留检查事实及最终清单的可追溯关联；基准不能从动态库存余额倒推。原成品整批 C、本次建议 R、累计建议 S 公式已由 ADR-0019 取代，不再是当前数量规则。固定基准、剩余范围及冻结按 ADR-0016 的来源轮次实施；实施与验收状态以路线图为准。具体定义见[Quality 成品规则](../../apps/api/src/modules/quality/docs/finished-inspections.md#部分已入后的复检与固定范围)。
+**成品剩余复检范围**：部分类别已入库后，新复检针对全部剩余送检实物所在轮次，已入部分不重新检查。发起复检时固定历史已入基准并冻结剩余入库资格，保留检查事实及最终清单的可追溯关联；基准不能从动态库存余额倒推。原成品整批 C、本次建议 R、累计建议 S 公式已由 ADR-0019 取代，不再是当前数量规则。固定基准、剩余范围及冻结按 ADR-0016 的来源轮次实施；实施与验收状态以路线图为准。具体定义见[实验分支取代方案](0027-tracking-card-workbench-and-terminal-output.md)。
 
 质量检查样本不自动证明整批数量；来料来源原报 D 仍由库管独立核实为 C，不能直接替代核实。不按样本合格率外推整批。不合格不自动代表已报废或已退货，实际处置分别留事实。来料与成品的输入职责和依据要求分别维护在两侧所有者文档。
 
@@ -34,13 +39,13 @@
 
 来料可入数量由库管核实并负责，不把检查样本机械当成整批可入额度。库管有依据可确认超出检查建议的可入量，但所有正式分配必须完整覆盖本次核实量；数量差异说明不能推翻待复检／不放行结论，也不能改写原 G/F。
 
-首次建议、同 QC 更正时已处置量的扣除、抽样异常以及必须留依据的条件，统一见[正式清单：数量与建议](../../apps/api/src/modules/procurement/docs/receipt-acceptance.md#数量与建议)。不累计历史质量结果或清单重新授予已消费数量；入库仍要求当前有效轮、明确放行和正式分配余量。
+首次建议、同 QC 更正时已处置量的扣除、抽样异常以及必须留依据的条件，统一见[仓库实验取代边界](0028-independent-warehouse-receipt-and-inspection.md#取代范围)。不累计历史质量结果或清单重新授予已消费数量；入库仍要求当前有效轮、明确放行和正式分配余量。
 
 ### 整批处理轮次
 
 `receipt_line` 对应一次到货的精确物料与批次身份。`procurement_receipt_round` 表达该批未处置实物当前办理资格；不可变 `allocation` 表达去向授权，实际入退直接引用它，不再维护 scope 范围树。
 
-轮次状态与换轮继承条件由[来料正式清单](../../apps/api/src/modules/procurement/docs/receipt-acceptance.md#整批换轮与继承)和[到货处置](../../apps/api/src/modules/procurement/docs/receipts.md)维护。
+轮次状态与换轮继承条件由[仓库实验取代边界](0028-independent-warehouse-receipt-and-inspection.md#取代范围)和[到货处置](../../apps/api/src/modules/procurement/docs/receipts.md)维护。
 
 全检／抽检都对整批未处置实物判断资格；抽查100中的20不会拆成80继续可入、20检查。发起复检时，当前轮 superseded，使其可入／待退／待处理分配的全部剩余资格失效，分配事实不改写，创建新 reviewing 轮。新结果放行后重新整批定稿；已入库、已实际退回保持原事实，旧正式清单和旧质量记录也不删除。
 
@@ -64,11 +69,11 @@
 
 成品质检只保存 G/F 与明确结论，由产线管理员核对清单、工单负责人批准；库管按有效正式批准量实际入库。仅 Production 定稿引用 `full+released` 时，以原检验轮固定历史已入基准加 G 比较累计目标，差异只提示。来料库管的 C 核实和强制超建议说明不套入成品。
 
-当前输入见[Quality 成品数量规则](../../apps/api/src/modules/quality/docs/finished-inspections.md#数量输入与放行)，固定基准与剩余复检目标见其复检章节。普通检验须有真实检查，零产出使用独立核实方式且明确放行；实际报废独立处理。负责人批准后，仓管按当前有效授权分次确认，计划内外可进入同一合资格库存批次。计划内任务计划约束、对应类别累计不低于历史已入量、整数及检验计数合法性保持。
+当前输入见[实验分支取代方案](0027-tracking-card-workbench-and-terminal-output.md)，固定基准与剩余复检目标见其复检章节。普通检验须有真实检查，零产出使用独立核实方式且明确放行；实际报废独立处理。负责人批准后，仓管按当前有效授权分次确认，计划内外可进入同一合资格库存批次。计划内任务计划约束、对应类别累计不低于历史已入量、整数及检验计数合法性保持。
 
 本 ADR 的成品范围决定取代以质检计算量限制成品定稿的硬门禁，以及将历史已入量纳入新检验的范围定义。ADR-0019 随后取代成品 C/R/S 建议公式及相关字段／展示。当前只有 Production 对引用的 `full+released` 检验，用该检验原轮已入基准加 G 核对累计目标，差异只提示；抽检不推整批。原有产出说明、更正原因及负责人审批保留。不自动改 G/F、产出或库存；实际入库继续受有效正式批准数量约束。
 
-复检开始即冻结全部剩余入库资格，直至形成有效新批准依据；待复检／不放行不能恢复旧资格，取消清单更正也不能隐含恢复已暂停的旧放行。旧批准版、检验记录和实际入库事实继续保留。沿用旧检验只更正分配时，Production 的全检定稿提示仍采用该检验所属检查轮的原始已入基准，不能换成新定稿轮基准。来源轮次及剩余授权由 ADR-0016 补充，具体实施状态见路线图。剩余实施与验收统一列于[路线图](../roadmap.md#成品质检结案与产出清单待验收)，不据本决策新增在库质量、成品出库或已确认入库冲销能力。
+复检开始即冻结全部剩余入库资格，直至形成有效新批准依据；待复检／不放行不能恢复旧资格，取消清单更正也不能隐含恢复已暂停的旧放行。旧批准版、检验记录和实际入库事实继续保留。沿用旧检验只更正分配时，Production 的全检定稿提示仍采用该检验所属检查轮的原始已入基准，不能换成新定稿轮基准。来源轮次及剩余授权曾由 ADR-0016 补充；实验分支已由 [ADR-0027](0027-tracking-card-workbench-and-terminal-output.md) 取代上述成品链路，现行验收见[追踪卡工作台实验](../roadmap.md#追踪卡工作台实验待验收)。不据本决策新增在库质量、成品出库或已确认入库冲销能力。
 
 ## 正式依据与实际执行
 

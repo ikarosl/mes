@@ -22,15 +22,11 @@ import type {
   TechnicalFileQuery,
   TechnicalFileUploadPayload,
 } from '@company/contracts';
-import {
-  TECHNICAL_FILE_EXTENSIONS,
-  TECHNICAL_FILE_MAX_SIZE_BYTES,
-  TECHNICAL_FILE_MIME_TYPES_BY_EXTENSION,
-  TECHNICAL_FILE_TYPES,
-} from '@company/constants';
+import { TECHNICAL_FILE_TYPES } from '@company/constants';
 import { normalizeJsonTable } from '@company/utils';
 import type { CommandContext } from '../../../common/audit/audit.types.js';
-import { IdentityDirectoryService } from '../../identity/public.js';
+import { toBeijingCompactTimestamp } from '../../../common/time/date-time.js';
+import { AttachmentService, type AttachmentUpload } from '../../attachment/public.js';
 import { ProductDomainError } from '../domain/product.errors.js';
 import { requireValidBomReplacement } from '../domain/product-bom.policy.js';
 import { ProcessRouteRepository } from './ports/process-route.repository.js';
@@ -38,22 +34,18 @@ import { ProcessRouteStepRepository } from './ports/process-route-step.repositor
 import { ProcessStepRepository } from './ports/process-step.repository.js';
 import { ProductCatalogRepository } from './ports/product-catalog.repository.js';
 import { ProductCategoryRepository } from './ports/product-category.repository.js';
-import { TechnicalFileRepository } from './ports/technical-file.repository.js';
-import { TechnicalFileStorage, type TechnicalFileUpload } from './ports/technical-file.storage.js';
 import { MaterialVariantRepository } from './ports/material-variant.repository.js';
 import { MaterialRepository } from './ports/material.repository.js';
 
 @Injectable()
 export class ProductService {
   constructor(
-    private readonly technicalFiles: TechnicalFileRepository,
+    private readonly technicalFiles: AttachmentService,
     private readonly categories: ProductCategoryRepository,
     private readonly catalog: ProductCatalogRepository,
     private readonly processSteps: ProcessStepRepository,
     private readonly routes: ProcessRouteRepository,
     private readonly routeSteps: ProcessRouteStepRepository,
-    private readonly storage: TechnicalFileStorage,
-    private readonly identityDirectory: IdentityDirectoryService,
     private readonly materialVariants: MaterialVariantRepository,
     private readonly materials: MaterialRepository,
   ) {}
@@ -68,26 +60,24 @@ export class ProductService {
     return this.technicalFiles.listTechnicalFiles(query);
   }
   async uploadTechnicalFile(
-    file: TechnicalFileUpload,
+    file: AttachmentUpload,
     audit: CommandContext,
     payload: TechnicalFileUploadPayload = {},
   ) {
-    this.validateTechnicalFile(file);
     const fileType = payload.fileType ?? 'sop';
     if (!(TECHNICAL_FILE_TYPES as readonly string[]).includes(fileType)) {
       throw new ProductDomainError('INVALID_INPUT', '技术文件用途不合法');
     }
-    const stored = await this.storage.store(file, fileType);
-    try {
-      return await this.technicalFiles.createTechnicalFile(stored, audit);
-    } catch (error) {
-      await this.storage.remove(stored).catch(() => undefined);
-      throw error;
-    }
+    return this.technicalFiles.upload(
+      file,
+      fileType,
+      fileType === 'sop' ? toBeijingCompactTimestamp(new Date()) : null,
+      audit,
+    );
   }
   async downloadTechnicalFile(id: string) {
-    const file = await this.technicalFiles.getTechnicalFile(id);
-    return { file, stream: await this.storage.read(file) };
+    const { stream, ...file } = await this.technicalFiles.readCurrent(id);
+    return { file, stream };
   }
   listProducts(query: ProductListQuery) {
     return this.catalog.listProducts(query);
@@ -122,22 +112,11 @@ export class ProductService {
   listRouteOptions() {
     return this.routes.listRouteOptions();
   }
-  listUserOptions() {
-    return this.identityDirectory.listActiveUserOptions();
-  }
   listMaterials(productId: string) {
     return this.catalog.listMaterials(productId);
   }
-  async listRouteSteps(routeId: string) {
-    const items = await this.routeSteps.listRouteSteps(routeId);
-    const ownerIds = [...new Set(items.flatMap((item) => item.defaultOwnerId ?? []))];
-    if (ownerIds.length === 0) return items;
-    const owners = await this.identityDirectory.listActiveUserOptionsByIds(ownerIds);
-    const names = new Map(owners.map((owner) => [owner.id, owner.displayName]));
-    return items.map((item) => ({
-      ...item,
-      defaultOwnerName: item.defaultOwnerId ? (names.get(item.defaultOwnerId) ?? null) : null,
-    }));
+  listRouteSteps(routeId: string) {
+    return this.routeSteps.listRouteSteps(routeId);
   }
 
   createCategory(payload: ProductCategoryPayload, audit: CommandContext) {
@@ -157,7 +136,7 @@ export class ProductService {
       id,
       {
         ...this.cleanProduct(payload),
-        expectedSpecificationFileId: payload.expectedSpecificationFileId,
+        expectedSpecificationFileIds: payload.expectedSpecificationFileIds,
       },
       audit,
     );
@@ -180,7 +159,7 @@ export class ProductService {
         materialId: payload.materialId,
         majorVersion: payload.majorVersion.trim(),
         minorVersion: payload.minorVersion.trim(),
-        specificationFileId: payload.specificationFileId,
+        specificationFileIds: payload.specificationFileIds,
         remark: payload.remark?.trim() || null,
       },
       audit,
@@ -209,15 +188,9 @@ export class ProductService {
   setProcessStepStatus(id: string, status: number, audit: CommandContext) {
     return this.processSteps.setProcessStepStatus(id, status, audit);
   }
-  async uploadProcessStepSop(id: string, file: TechnicalFileUpload, audit: CommandContext) {
-    this.validateTechnicalFile(file);
-    const stored = await this.storage.store(file, 'sop');
-    try {
-      await this.processSteps.attachProcessStepSop(id, stored, audit);
-    } catch (error) {
-      await this.storage.remove(stored).catch(() => undefined);
-      throw error;
-    }
+  async uploadProcessStepSop(id: string, file: AttachmentUpload, audit: CommandContext) {
+    const uploaded = await this.uploadTechnicalFile(file, audit, { fileType: 'sop' });
+    await this.processSteps.attachProcessStepSop(id, uploaded.id, audit);
   }
   setProcessStepDefaultSop(id: string, fileId: string | null, audit: CommandContext) {
     return this.processSteps.setProcessStepDefaultSop(id, fileId, audit);
@@ -250,13 +223,6 @@ export class ProductService {
         '路线至少包含一个工序，且工序顺序必须从 1 开始连续排列',
       );
     }
-    const ownerIds = [...new Set(items.flatMap((item) => item.defaultOwnerId ?? []))];
-    if (ownerIds.length > 0) {
-      const owners = await this.identityDirectory.listActiveUserOptionsByIds(ownerIds);
-      if (owners.length !== ownerIds.length) {
-        throw new ProductDomainError('INVALID_INPUT', '默认负责人不存在或已停用');
-      }
-    }
     return this.routeSteps.replaceRouteSteps(id, items, audit);
   }
 
@@ -267,27 +233,6 @@ export class ProductService {
       categoryName: payload.categoryName.trim(),
       remark: payload.remark?.trim() || null,
     };
-  }
-  private validateTechnicalFile(file: TechnicalFileUpload) {
-    if (!file.buffer.length) throw new ProductDomainError('INVALID_INPUT', '上传文件不能为空');
-    if (file.buffer.length > TECHNICAL_FILE_MAX_SIZE_BYTES) {
-      throw new ProductDomainError('INVALID_INPUT', '技术文件不能超过 20 MiB');
-    }
-    if (!file.originalName.trim()) throw new ProductDomainError('INVALID_INPUT', '文件名不能为空');
-    if (file.originalName.length > 255) {
-      throw new ProductDomainError('INVALID_INPUT', '原始文件名不能超过 255 个字符');
-    }
-    const extension = file.originalName.split('.').at(-1)?.toLowerCase();
-    if (!(TECHNICAL_FILE_EXTENSIONS as readonly string[]).includes(extension ?? '')) {
-      throw new ProductDomainError('INVALID_INPUT', '不支持的技术文件类型');
-    }
-    const allowed =
-      TECHNICAL_FILE_MIME_TYPES_BY_EXTENSION[
-        extension as (typeof TECHNICAL_FILE_EXTENSIONS)[number]
-      ];
-    if (!(allowed as readonly string[]).includes(file.mimeType)) {
-      throw new ProductDomainError('INVALID_INPUT', '文件 MIME 类型与扩展名不匹配');
-    }
   }
   private cleanProduct(payload: ProductPayload): ProductPayload {
     return {

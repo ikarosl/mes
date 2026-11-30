@@ -116,7 +116,14 @@
           label="工单类型"
           width="120"
         >
-          <template #default="{ row }">{{ formatWorkOrderType(row.orderType) }}</template>
+          <template #default="{ row }">
+            <el-tag
+              :type="taskTypeTagType(row.orderType)"
+              size="small"
+            >
+              {{ formatWorkOrderType(row.orderType) }}
+            </el-tag>
+          </template>
         </el-table-column>
         <el-table-column
           label="计划数量"
@@ -126,77 +133,35 @@
           <template #default="{ row }">{{ formatQuantity(row.plannedQuantity) }}</template>
         </el-table-column>
         <el-table-column
-          label="已分配"
+          label="累计已分配"
           min-width="185"
           align="right"
         >
           <template #header>
-            <el-tooltip content="已取消、已终止任务的计划数量不占用分配额度；收尾中的任务仍占用。"
-              ><span>已分配</span></el-tooltip
+            <el-tooltip
+              content="按任务计划量累计，包含已结束任务（含提前结束），取消任务不计入；与实际产出独立统计。"
+              ><span>累计已分配</span></el-tooltip
             >
           </template>
           <template #default="{ row }">
             {{ formatQuantity(row.assignedQuantity) }}
-            <div
-              v-if="Number(row.terminatedPlannedQuantity) > 0"
-              class="order-assignment-note"
-            >
-              <span>已终止计划 {{ formatQuantity(row.terminatedPlannedQuantity) }}</span>
-              <span>不占额度</span>
-            </div>
           </template>
         </el-table-column>
         <el-table-column
-          label="审定产出（计划内 / 外 / 报废）"
-          min-width="230"
+          label="实际最终产出"
+          min-width="210"
+          ><template #default="{ row }"
+            ><div class="order-output-summary">
+              <strong>{{ formatQuantity(row.finalOutput?.availableQuantity ?? 0) }}</strong
+              ><span>{{ row.finalOutput?.confirmedOutputCount ?? 0 }} 次终检确认</span
+              ><span>{{
+                plannedOutputGapText(
+                  row.finalOutput?.plannedShortfallQuantity ?? row.plannedQuantity,
+                )
+              }}</span>
+            </div></template
+          ></el-table-column
         >
-          <template #default="{ row }">
-            <div class="order-output-summary">
-              <div class="order-output-summary__total">
-                <span>可用合计</span>
-                <strong>{{ formatQuantity(approvedUsableQuantity(row.finalOutput)) }}</strong>
-              </div>
-              <div class="order-output-summary__breakdown">
-                <span>{{ formatQuantity(row.finalOutput?.availableQuantity) }}</span>
-                <span>/</span>
-                <span>{{ formatQuantity(row.finalOutput?.extraQuantity) }}</span>
-                <span>/</span>
-                <span>{{ formatQuantity(row.finalOutput?.scrapQuantity) }}</span>
-              </div>
-              <div class="order-output-meta">
-                <span
-                  v-if="row.finalOutput?.closingBatchCount"
-                  class="order-output-meta__item"
-                >
-                  <span class="order-output-meta__label">待结案</span>
-                  <span>{{ row.finalOutput.closingBatchCount }} 批</span>
-                </span>
-                <span class="order-output-meta__item">
-                  <span class="order-output-meta__label">已批准</span>
-                  <span>{{ row.finalOutput?.finalizedBatchCount ?? 0 }} 批</span>
-                </span>
-                <span class="order-output-meta__item order-output-meta__item--wide">
-                  <span class="order-output-meta__label">计划内</span>
-                  <span>{{
-                    plannedOutputGapText(
-                      row.finalOutput?.plannedShortfallQuantity ?? row.plannedQuantity,
-                    )
-                  }}</span>
-                </span>
-                <span
-                  v-if="row.finalOutput?.closingBatchCount"
-                  class="order-output-meta__item order-output-meta__item--wide"
-                >
-                  <el-tooltip content="待结案任务的计划内产出草稿，尚未计入审定产出。">
-                    <span class="order-output-meta__label">草稿计划内</span>
-                  </el-tooltip>
-                  <span>{{ formatQuantity(row.finalOutput.pendingAvailableQuantity) }}</span>
-                  <span class="order-output-meta__label">未计入</span>
-                </span>
-              </div>
-            </div>
-          </template>
-        </el-table-column>
         <el-table-column
           label="负责人"
           width="110"
@@ -334,9 +299,12 @@
       :product-options="productSource.options.value"
       :product-options-status="productSource.status.value"
       :submitting="submitting"
+      :intent-status="orderIntentStatus"
       @update:visible="handleOrderFormDialogClose"
       @refresh-products="productSource.refresh"
       @save="submitOrder"
+      @retry="retryOrder"
+      @restart="restartOrder"
     />
 
     <!-- 工单详情弹窗 -->
@@ -363,7 +331,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
-import { approvedUsableQuantity, plannedOutputGapText } from '../shared/production-output-quantity';
+import { plannedOutputGapText } from '../shared/production-output-quantity';
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import { WORK_ORDER_TYPE_LABELS } from '@company/constants';
 import TableToolbar from '../../../components/TableToolbar.vue';
@@ -372,7 +340,7 @@ import type { ProductOption, WorkOrderItem } from '@company/contracts';
 import { useRowPending } from '../../../composables/use-row-pending';
 import { buildLiveOptions } from '../../../utils/live-options';
 import { formatDateForDisplay } from '../../../utils/date';
-import { deadlinePresentation } from '../shared/production-task-presentation';
+import { deadlinePresentation, taskTypeTagType } from '../shared/production-task-presentation';
 import { useProductOptions } from '../../../composables/options/useProductOptions';
 import { useTableActionColumn } from '../../../composables/useTableActionColumn';
 import { formatQuantity } from '../../../utils/quantity';
@@ -438,6 +406,7 @@ const {
   orderDialogVisible,
   editingOrderId,
   submitting,
+  orderIntentStatus,
   workOrderFormDialogRef,
   activeOrder,
   detailDialogVisible,
@@ -449,6 +418,8 @@ const {
   handleDetailDialogClose,
   openCreate,
   submitOrder,
+  retryOrder,
+  restartOrder,
   handleOrderFormDialogClose,
 } = useWorkOrderEditor({ loadOrders, beginRow, endRow });
 
@@ -578,23 +549,23 @@ onMounted(() => {
   font-weight: 500;
   line-height: 22px;
 }
-.orders-table :deep(.el-tag--success) {
+.orders-table :deep(:where(.order-status-tag).el-tag--success) {
   background: #dcfce7;
   color: #22c55e;
 }
-.orders-table :deep(.el-tag--info) {
+.orders-table :deep(:where(.order-status-tag).el-tag--info) {
   background: #f3f4f6;
   color: #6b7280;
 }
-.orders-table :deep(.el-tag--danger) {
+.orders-table :deep(:where(.order-status-tag).el-tag--danger) {
   background: #fce8e8;
   color: #ef4444;
 }
-.orders-table :deep(.el-tag--warning) {
+.orders-table :deep(:where(.order-status-tag).el-tag--warning) {
   background: #fef3c7;
   color: #f59e0b;
 }
-.orders-table :deep(.el-tag--primary) {
+.orders-table :deep(:where(.order-status-tag).el-tag--primary) {
   background: #e8f0fe;
   color: #306188;
 }

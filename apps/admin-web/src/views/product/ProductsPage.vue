@@ -133,16 +133,9 @@
           min-width="200"
         >
           <template #default="{ row }">
-            <TechnicalFileCell
-              :file-name="row.specificationFile?.originalName ?? null"
-              :pending-action="
-                productFileActionId === row.id
-                  ? productSpecificationActions.pendingAction.value
-                  : null
-              "
-              :disabled="Boolean(productSpecificationActions.pendingAction.value)"
-              @preview="viewProductSpecification(row, 'preview')"
-              @download="viewProductSpecification(row, 'download')"
+            <SpecificationFileList
+              :files="row.specificationFiles"
+              :active="pageActive && viewMode === 'products'"
             />
           </template>
         </el-table-column>
@@ -352,6 +345,7 @@
       @update:visible="detailVisible = $event"
     />
     <ProductMaterialDialog
+      ref="bomDialogRef"
       :visible="bomVisible"
       :product="activeProduct"
       :submitting="submitting"
@@ -414,8 +408,7 @@ import MaterialFormDialog, { type MaterialFormValue } from './components/Materia
 import MaterialVariantFormDialog from './components/MaterialVariantFormDialog.vue';
 import type { MaterialVariantFormValue } from './components/MaterialVariantFormDialog.vue';
 import MaterialVariantsPanel from './components/MaterialVariantsPanel.vue';
-import { useTechnicalFileActions } from '../../composables/useTechnicalFileActions';
-import TechnicalFileCell from '../../components/TechnicalFileCell.vue';
+import SpecificationFileList from './components/SpecificationFileList.vue';
 
 defineOptions({ name: 'ProductsPage' });
 type ViewMode = 'products' | 'materials';
@@ -540,21 +533,6 @@ const currentEditingProduct = computed(
   () => products.products.value.find((row) => row.id === editingProductId.value) ?? null,
 );
 const specificationVariant = ref<MaterialVariantItem | null>(null);
-const productFileActionId = ref<string | null>(null);
-const productSpecificationActions = useTechnicalFileActions(
-  () =>
-    products.products.value.find((row) => row.id === productFileActionId.value)
-      ?.specificationFile ?? null,
-  () => pageActive.value && viewMode.value === 'products',
-);
-const viewProductSpecification = (
-  product: ProductListItem,
-  action: 'preview' | 'download',
-): void => {
-  if (!product.specificationFile) return;
-  productFileActionId.value = product.id;
-  void productSpecificationActions[action]();
-};
 const replaceVariantSpecification = (variant: MaterialVariantItem): void => {
   activeMaterial.value =
     materials.materials.value.find((row) => row.id === variant.materialId) ?? null;
@@ -569,6 +547,7 @@ watch(products.products, (rows) => {
   if (detail) detailRow.value = detail;
 });
 const productFormRef = ref<InstanceType<typeof ProductFormDialog>>();
+const bomDialogRef = ref<InstanceType<typeof ProductMaterialDialog>>();
 const materialFormRef = ref<InstanceType<typeof MaterialFormDialog>>();
 const formatSpecSummary = (table: ProductListItem['specValues']) =>
   table.rows.length
@@ -641,7 +620,7 @@ const saveProduct = (d: ProductFormValue) =>
         unit: d.unit,
         acquireMethod: d.acquireMethod as ProductAcquireMethod,
         specValues: d.specValues,
-        specificationFileId: d.specificationFileId,
+        specificationFileIds: d.specificationFileIds,
         status: d.enabled ? 1 : 0,
         remark: d.remark || null,
       };
@@ -649,7 +628,7 @@ const saveProduct = (d: ProductFormValue) =>
         try {
           await productApi.updateProduct(editingProductId.value, {
             ...p,
-            expectedSpecificationFileId: d.expectedSpecificationFileId,
+            expectedSpecificationFileIds: d.expectedSpecificationFileIds,
           });
         } catch (error) {
           await products.load();
@@ -662,34 +641,58 @@ const saveProduct = (d: ProductFormValue) =>
     '产品已保存',
     '产品保存失败',
   );
-const saveBom = (rows: MaterialRow[]) =>
-  activeProduct.value
-    ? runSave(
-        async () => {
-          await productApi.replaceMaterials(
-            activeProduct.value!.id,
-            rows,
-            activeProduct.value!.version,
-          );
-          bomVisible.value = false;
-          await products.load();
-        },
-        'BOM 已保存',
-        'BOM 保存失败',
-      )
-    : undefined;
-const submitBomApproval = () =>
-  activeProduct.value
-    ? runSave(
-        async () => {
-          await approvalApi.submitBom(activeProduct.value!.id, activeProduct.value!.version);
-          bomVisible.value = false;
-          await products.load();
-        },
-        'BOM 已提交审批',
-        'BOM 提交审批失败',
-      )
-    : undefined;
+const saveBom = (rows: MaterialRow[]) => {
+  const product = activeProduct.value;
+  if (!product || submitting.value) return;
+  const savedRows = rows.map((row) => ({ ...row }));
+  return runSave(
+    async () => {
+      await productApi.replaceMaterials(product.id, savedRows, product.version);
+      bomDialogRef.value?.markSaved(product.id, product.version, savedRows);
+      await products.load();
+    },
+    'BOM 已保存',
+    'BOM 保存失败',
+  );
+};
+const submitBomApproval = async (): Promise<void> => {
+  const product = activeProduct.value;
+  if (!product || !bomVisible.value || !pageActive.value || submitting.value) return;
+  submitting.value = true;
+  try {
+    try {
+      await RouteMessageBox.confirm(
+        `确认提交「${product.productName}（${product.itemCode}）」的 BOM（${product.materialCount} 项物料）？\n提交后按当前审批设置直接生效或进入审批；一旦生效，BOM 将永久锁定，不能再修改。`,
+        '提交 BOM',
+        { type: 'warning', confirmButtonText: '确认提交' },
+      );
+    } catch {
+      // 取消确认或离开路由时保留已保存的 BOM。
+      return;
+    }
+    if (
+      !pageActive.value ||
+      !bomVisible.value ||
+      activeProduct.value?.id !== product.id ||
+      activeProduct.value.version !== product.version
+    )
+      return;
+    const result = await approvalApi.submitBom(product.id, product.version);
+    if (pageActive.value && bomVisible.value && activeProduct.value?.id === product.id) {
+      bomVisible.value = false;
+      EMessage.success(
+        result.status === 'approved'
+          ? 'BOM 已直接生效并永久锁定'
+          : 'BOM 已提交审批，审批通过后将永久锁定',
+      );
+    }
+    if (pageActive.value && viewMode.value === 'products') await products.load();
+  } catch (error) {
+    if (pageActive.value) EMessage.error(error, 'BOM 提交失败');
+  } finally {
+    submitting.value = false;
+  }
+};
 const viewBomApproval = (): void => {
   if (!activeProduct.value) return;
   bomVisible.value = false;

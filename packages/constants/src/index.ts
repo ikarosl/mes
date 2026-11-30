@@ -1,5 +1,7 @@
 export * from './common.js';
+export * from './personnel.js';
 export * from './inventory.js';
+export * from './stock-documents.js';
 export * from './business-number.js';
 export * from './permissions.js';
 export * from './permission-catalog.js';
@@ -11,6 +13,7 @@ export * from './upload.js';
 export * from './approval.js';
 export * from './notification.js';
 export * from './template.js';
+export * from './attachment.js';
 export * from './procurement.js';
 export * from './procurement-orders.js';
 export * from './procurement-receipts.js';

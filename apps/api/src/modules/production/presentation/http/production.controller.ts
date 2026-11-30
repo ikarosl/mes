@@ -15,10 +15,10 @@ import {
 import {
   CREATE_BATCH_IDEMPOTENCY_SCOPE,
   CREATE_WORK_ORDER_IDEMPOTENCY_SCOPE,
+  RELEASE_BATCH_IDEMPOTENCY_SCOPE,
 } from '../../application/idempotency/production-idempotency-scopes.contract.js';
 import { ProductionService } from '../../application/production.service.js';
 import {
-  BatchStepRecordParamDto,
   CancelWorkOrderDto,
   CancelProductionBatchDto,
   CloseWorkOrderDto,
@@ -26,7 +26,7 @@ import {
   CreateWorkOrderDto,
   IdParamDto,
   ProductionBatchQueryDto,
-  UpdateBatchStepExecutionDto,
+  ReleaseProductionBatchDto,
   UpdateProductionBatchDto,
   UpdateWorkOrderDto,
   WorkOrderIdParamDto,
@@ -44,7 +44,7 @@ export class ProductionController {
   workOrders(@Query() query: WorkOrderQueryDto) {
     return this.service.listWorkOrders({ ...query, keyword: query.keyword?.trim() || undefined });
   }
-  // 任务表单工单候选：完整返回全部已下达/生产中且仍有可分配余量的工单。
+  // 任务表单工单候选：完整返回全部已下达/生产中的工单，计划差额仅作提示。
   // 当前候选规模具有明确小上限，不分页、不截断，前端本地筛选。
   @Get('work-orders/options')
   @RequirePermission([PERMISSIONS.production.tasks.view])
@@ -136,7 +136,12 @@ export class ProductionController {
     return this.service.createBatch(workOrderId, body, audit);
   }
   @Get('batches')
-  @RequirePermission(PERMISSIONS.production.tasks.view)
+  @RequirePermission([
+    PERMISSIONS.production.tasks.view,
+    PERMISSIONS.production.workbench.view,
+    PERMISSIONS.production.tracking.view,
+    PERMISSIONS.warehouse.inbound.view,
+  ])
   batches(@Query() query: ProductionBatchQueryDto) {
     return this.service.listBatches({ ...query, keyword: query.keyword?.trim() || undefined });
   }
@@ -146,14 +151,9 @@ export class ProductionController {
     return this.service.listTaskOwnerOptions();
   }
   @Get('batches/:id')
-  @RequirePermission(PERMISSIONS.production.tasks.view)
+  @RequirePermission([PERMISSIONS.production.tasks.view, PERMISSIONS.warehouse.inbound.view])
   batch(@Param() { id }: IdParamDto) {
     return this.service.getBatch(id);
-  }
-  @Get('batches/:id/step-records')
-  @RequirePermission(PERMISSIONS.production.tasks.view)
-  batchStepRecords(@Param() { id }: IdParamDto) {
-    return this.service.getBatchStepRecords(id);
   }
   @Get('batches/:id/start-record')
   @RequirePermission(PERMISSIONS.production.tasks.view)
@@ -189,14 +189,16 @@ export class ProductionController {
   ) {
     return this.service.cancelBatch(id, body.version, body.reason, audit);
   }
-  @Patch('batches/:batchId/step-records/:recordId/execution')
-  @RequirePermission(PERMISSIONS.production.steps.manageExecution)
+
+  @Post('batches/:id/actions/release')
+  @RequirePermission(PERMISSIONS.production.batches.transition)
+  @IdempotentEndpoint({ scope: RELEASE_BATCH_IDEMPOTENCY_SCOPE })
   @AuditInApplication()
-  updateBatchStepExecution(
-    @Param() { batchId, recordId }: BatchStepRecordParamDto,
-    @Body() body: UpdateBatchStepExecutionDto,
-    @CurrentCommandContext() audit: CommandContext,
+  releaseBatch(
+    @Param() { id }: IdParamDto,
+    @Body() body: ReleaseProductionBatchDto,
+    @CurrentIdempotentCommandContext() audit: IdempotentCommandContext,
   ) {
-    return this.service.updateBatchStepExecution(batchId, recordId, body, audit);
+    return this.service.releaseBatch(id, body, audit);
   }
 }

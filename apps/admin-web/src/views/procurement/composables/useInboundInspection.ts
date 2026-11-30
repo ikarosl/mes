@@ -1,225 +1,681 @@
-import { computed, ref, watch } from 'vue';
+import { computed, onDeactivated, onScopeDispose, ref, watch } from 'vue';
+import { RequestError } from '@company/request';
+import { normalizeJsonTable } from '@company/utils';
+import { BUSINESS_TEMPLATE_STATUS } from '@company/constants';
 import type {
-  ProcurementInboundInspectionDetail,
-  QualityInboundCaseItem,
+  ProcurementReceiptLine,
+  QualityIncomingInspectionReportItem,
+  QualityIncomingInspectionReportSummary,
 } from '@company/contracts';
 import { procurementApi } from '../../../api/procurement';
+import { businessTemplatesApi } from '../../../api/templates';
 import { useLatestReadRequest } from '../../../composables/requests/useLatestReadRequest';
+import { useRouteAccess } from '../../../composables/useRouteAccess';
 import { EMessage } from '../../../utils/message';
-import { currentReceiptCase, isReceiptVoided } from '../receipt-round-presentation';
-import { useReceiptLineAction } from './useReceiptLineAction';
+import { RouteMessageBox } from '../../../utils/route-message-box';
+import {
+  initialInboundInspection,
+  correctionInboundInspection,
+  inboundInspectionInput,
+  getLastInboundInspectionTemplateId,
+  type InboundInspectionDraft,
+} from '../../quality/inbound-inspection';
+import { useProcurementCommand } from './useProcurementCommand';
 
-/** 质检工作台持有当前依据、历史窗口与编辑器，读取刷新不替换编辑器的冻结版本。 */
+/** The source owns one current report; its draft and immutable history have separate lifetimes. */
 export function useInboundInspection(onChanged: () => void) {
-  const visible = ref(false);
-  const lineId = ref('');
-  const line = ref<ProcurementInboundInspectionDetail | null>(null);
-  const loading = ref(false);
-  const error = ref('');
-  const activeTab = ref<'current' | 'history'>('current');
-  const records = ref<QualityInboundCaseItem[]>([]);
-  const recordsLoading = ref(false);
-  const recordsError = ref('');
-  const recordsLoaded = ref(false);
-  const page = ref(1);
-  const pageSize = ref(10);
-  const total = ref(0);
-  const focusedCaseId = ref('');
-  const focusedSourceRoundNo = ref<number>();
-  const detailRead = useLatestReadRequest(() => {
+  const visible = ref(false),
+    lineId = ref(''),
+    line = ref<ProcurementReceiptLine | null>(null);
+  const loading = ref(false),
+    error = ref(''),
+    activeTab = ref<'current' | 'history'>('current'),
+    mode = ref<'view' | 'register' | 'revise'>('view');
+  const form = ref(initialInboundInspection());
+  let original = JSON.stringify(form.value);
+  let needsInitialTemplate = false;
+  let editorRevision = 0;
+  let openingRevision = 0;
+  let draftRevision = 0;
+  let reportSelectionRevision = 0;
+  watch(
+    form,
+    () => {
+      draftRevision += 1;
+      needsInitialTemplate = false;
+    },
+    { deep: true, flush: 'sync' },
+  );
+  const invalidateEditor = (): void => {
+    editorRevision += 1;
+  };
+  onDeactivated(invalidateEditor);
+  onScopeDispose(invalidateEditor);
+  const editing = computed(() => mode.value !== 'view');
+  const dirty = computed(() => editing.value && JSON.stringify(form.value) !== original);
+  const records = ref<QualityIncomingInspectionReportSummary[]>([]),
+    recordsLoading = ref(false),
+    recordsError = ref('');
+  const page = ref(1),
+    pageSize = ref(10),
+    total = ref(0),
+    recordsLoaded = ref(false);
+  const currentReportId = ref<string | null>(null),
+    currentReport = ref<QualityIncomingInspectionReportItem | null>(null),
+    currentReportLoading = ref(false),
+    currentReportError = ref('');
+  const selectedReport = ref<QualityIncomingInspectionReportItem | null>(null),
+    reportLoading = ref(false),
+    reportError = ref('');
+  const focusedReportId = ref(''),
+    checking = ref(false),
+    templateLoading = ref(false);
+  const { canAccessRoute } = useRouteAccess();
+  const sourceRead = useLatestReadRequest(() => {
     loading.value = false;
   });
   const historyRead = useLatestReadRequest(() => {
     recordsLoading.value = false;
   });
-
-  const actions = useReceiptLineAction(async (result) => {
-    onChanged();
+  const currentRead = useLatestReadRequest(() => {
+    currentReportLoading.value = false;
+  });
+  const reportRead = useLatestReadRequest(() => {
+    reportLoading.value = false;
+  });
+  const templateRead = useLatestReadRequest(() => {
+    templateLoading.value = false;
+  });
+  const command = useProcurementCommand<QualityIncomingInspectionReportItem>(async (result) => {
     if (!visible.value || result.receiptLineId !== lineId.value) return;
-    const latest = await loadDetail();
+    reportRead.invalidate();
+    historyRead.invalidate();
+    currentRead.invalidate();
+    reportSelectionRevision += 1;
+    replaceDraft(initialInboundInspection());
+    mode.value = 'view';
+    selectedReport.value = result;
+    focusedReportId.value = result.id;
+    currentReportId.value = result.id;
+    currentReport.value = result;
+    currentReportError.value = '';
+    reportError.value = '';
+    activeTab.value = 'current';
+    records.value = [];
     recordsLoaded.value = false;
-    if (activeTab.value === 'history') void loadRecords();
-    return latest ?? undefined;
-  });
-  const reviewingCase = computed(() => (line.value ? currentReceiptCase(line.value) : undefined));
-  const editingLine = computed(() => {
-    const source = actions.line.value;
-    return actions.visible.value && source && !('allocations' in source) ? source : null;
-  });
-  const contextLine = computed(() => editingLine.value ?? line.value);
-  const currentCase = computed(
+    recordsError.value = '';
+    page.value = 1;
+    total.value = 0;
+    onChanged();
+    if (sourceRead.isActive()) {
+      const selection = reportSelectionRevision;
+      await loadRecords(true);
+      if (
+        visible.value &&
+        result.receiptLineId === lineId.value &&
+        sourceRead.isActive() &&
+        reportSelectionRevision === selection
+      )
+        selectCurrentReport();
+    }
+  }, '进料检验报告');
+  const locked = computed(() => command.locked.value || checking.value || templateLoading.value);
+  const canRead = computed(
     () =>
-      contextLine.value?.cases.find(
-        (record) => record.inspection?.id === contextLine.value?.currentRound.inspectionId,
-      ) ?? null,
+      visible.value &&
+      sourceRead.isActive() &&
+      !command.busy.value &&
+      !checking.value &&
+      !templateLoading.value,
   );
-  const currentInspection = computed(() => currentCase.value?.inspection ?? null);
-  const roundNoForCase = (record: QualityInboundCaseItem | null): number | undefined => {
-    const source = contextLine.value;
-    if (!source || !record) return undefined;
-    if (source.currentRound.id === record.roundId) return source.currentRound.roundNo;
-    return source.rounds.find((round) => round.id === record.roundId)?.roundNo;
-  };
-  const currentCaseRoundNo = computed(() => roundNoForCase(currentCase.value));
-  const busy = computed(() => loading.value || actions.loading.value || actions.command.busy.value);
-  const blocked = computed(
-    () => busy.value || Boolean(error.value) || actions.command.locked.value,
+  const recordsReady = computed(
+    () => recordsLoaded.value && !recordsLoading.value && !recordsError.value,
   );
-
-  async function loadDetail(): Promise<ProcurementInboundInspectionDetail | null> {
-    if (!visible.value || !lineId.value || !detailRead.isActive()) return null;
-    const target = lineId.value;
-    const current = detailRead.begin(() => visible.value && lineId.value === target);
+  const currentReportReady = computed(() => {
+    if (!recordsReady.value || currentReportLoading.value || currentReportError.value) return false;
+    if (!currentReportId.value) return total.value === 0;
+    return (
+      currentReport.value?.id === currentReportId.value &&
+      currentReport.value.receiptLineId === lineId.value
+    );
+  });
+  const draftConflict = computed(() => {
+    if (!editing.value || !recordsReady.value) return '';
+    if ((form.value.previousRecordId ?? null) === currentReportId.value) return '';
+    if (mode.value === 'register')
+      return '此到货物料已有当前报告，登记填写已保留；请核对当前报告后取消本次登记。';
+    return '当前报告已变化，修订填写已保留；请取消本次修订，核对当前报告后重新修订。';
+  });
+  const sourceReady = computed(() =>
+    Boolean(
+      visible.value &&
+      line.value?.id === lineId.value &&
+      !line.value.void &&
+      !loading.value &&
+      !error.value &&
+      sourceRead.isActive(),
+    ),
+  );
+  const canRevise = computed(() =>
+    Boolean(
+      !editing.value &&
+      sourceReady.value &&
+      !locked.value &&
+      currentReportReady.value &&
+      currentReportId.value &&
+      selectedReport.value?.id === currentReportId.value &&
+      focusedReportId.value === currentReportId.value &&
+      !reportLoading.value &&
+      !reportError.value,
+    ),
+  );
+  const canSave = computed(() =>
+    Boolean(
+      editing.value &&
+      sourceReady.value &&
+      !locked.value &&
+      currentReportReady.value &&
+      !draftConflict.value &&
+      inboundInspectionInput(form.value),
+    ),
+  );
+  function replaceDraft(draft: InboundInspectionDraft, applyPreference = false): void {
+    templateRead.invalidate();
+    form.value = draft;
+    original = JSON.stringify(form.value);
+    needsInitialTemplate = applyPreference;
+  }
+  async function applyLastTemplate(): Promise<void> {
+    if (
+      !needsInitialTemplate ||
+      !visible.value ||
+      mode.value !== 'register' ||
+      activeTab.value !== 'current' ||
+      !sourceReady.value ||
+      !currentReportReady.value ||
+      currentReportId.value ||
+      dirty.value ||
+      !templateRead.isActive()
+    )
+      return;
+    needsInitialTemplate = false;
+    const id = getLastInboundInspectionTemplateId();
+    if (!id) return;
+    const target = lineId.value,
+      draft = form.value,
+      revision = draftRevision,
+      editor = editorRevision;
+    const current = templateRead.begin(
+      () =>
+        visible.value &&
+        editorRevision === editor &&
+        lineId.value === target &&
+        form.value === draft &&
+        mode.value === 'register' &&
+        !currentReportId.value &&
+        activeTab.value === 'current',
+    );
+    templateLoading.value = true;
+    try {
+      if (!canAccessRoute({ name: 'system-templates' }))
+        throw new Error('无法读取上次使用的检验模板：需系统模板查看权限。已保留默认检查记录。');
+      const item = await businessTemplatesApi.detail(id, current.signal);
+      if (!current.isCurrent() || draftRevision !== revision) return;
+      if (item.id !== id) throw new Error('上次使用的检验模板与读取结果不匹配，请重新应用模板');
+      if (item.status !== BUSINESS_TEMPLATE_STATUS.enabled)
+        throw new Error('上次使用的检验模板已停用，已保留默认检查记录，请重新应用其他模板。');
+      draft.inspectionDetails = normalizeJsonTable(item.content);
+      original = JSON.stringify(draft);
+    } catch (cause) {
+      if (current.isCurrent() && draftRevision === revision)
+        EMessage.error(cause, '上次使用的检验模板读取失败，请重新应用模板');
+    } finally {
+      if (current.isCurrent()) templateLoading.value = false;
+    }
+  }
+  async function loadDetail(): Promise<ProcurementReceiptLine | null> {
+    if (!visible.value || !lineId.value || !sourceRead.isActive()) return null;
+    const target = lineId.value,
+      revision = editorRevision;
+    const current = sourceRead.begin(
+      () => visible.value && lineId.value === target && editorRevision === revision,
+    );
     loading.value = true;
     try {
       const result = await procurementApi.inspectionReceiptLine(target, current.signal);
       if (!current.isCurrent()) return null;
-      if (result.id !== target) throw new Error('检验详情与到货明细不匹配');
+      if (result.id !== target) throw new Error('检验来源与到货明细不匹配');
       line.value = result;
       error.value = '';
       return result;
     } catch (cause) {
       if (current.isCurrent()) {
-        error.value = '检验依据加载失败；已显示的内容为上次读取结果，请刷新后重新核对。';
-        EMessage.error(cause, '检验依据加载失败');
+        error.value = '到货来源读取失败，当前输入已保留；请刷新后核对。';
+        EMessage.error(cause, '检验来源读取失败');
       }
       return null;
     } finally {
       if (current.isCurrent()) loading.value = false;
     }
   }
-  async function loadRecords(): Promise<void> {
-    if (!visible.value || activeTab.value !== 'history' || !historyRead.isActive()) return;
-    const targetLine = lineId.value;
-    const targetCase = focusedCaseId.value;
-    const requestedPage = page.value;
-    const requestedPageSize = pageSize.value;
-    if (!targetLine && !targetCase) return;
+  async function loadCurrentReport(force = false): Promise<boolean> {
+    if (!visible.value || !recordsLoaded.value || !currentRead.isActive()) return false;
+    const id = currentReportId.value;
+    if (!id) {
+      currentRead.invalidate();
+      currentReport.value = null;
+      currentReportError.value = '';
+      return total.value === 0;
+    }
+    if (
+      !force &&
+      currentReport.value?.id === id &&
+      !currentReportLoading.value &&
+      !currentReportError.value
+    )
+      return true;
+    const target = lineId.value,
+      revision = editorRevision;
+    const current = currentRead.begin(
+      () =>
+        visible.value &&
+        lineId.value === target &&
+        editorRevision === revision &&
+        currentReportId.value === id,
+    );
+    currentReportLoading.value = true;
+    try {
+      const result = await procurementApi.getInspection(id, current.signal);
+      if (!current.isCurrent()) return false;
+      if (result.id !== id || result.receiptLineId !== target)
+        throw new Error('当前报告已变化或与到货物料不匹配，请刷新核对');
+      currentReport.value = result;
+      currentReportError.value = '';
+      if (focusedReportId.value === id) {
+        selectedReport.value = result;
+        reportError.value = '';
+      }
+      return true;
+    } catch (cause) {
+      if (current.isCurrent()) {
+        currentReportError.value = '当前报告读取失败，不能登记或修订；请刷新后核对。';
+        EMessage.error(cause, '当前检验报告读取失败');
+      }
+      return false;
+    } finally {
+      if (current.isCurrent()) currentReportLoading.value = false;
+    }
+  }
+  async function loadRecords(verifyCurrent = false): Promise<boolean> {
+    if (!visible.value || !lineId.value || !historyRead.isActive()) return false;
+    const target = lineId.value,
+      requestedPage = page.value,
+      requestedSize = pageSize.value,
+      revision = editorRevision;
     const current = historyRead.begin(
       () =>
         visible.value &&
-        activeTab.value === 'history' &&
-        (!targetLine || lineId.value === targetLine) &&
-        focusedCaseId.value === targetCase &&
+        lineId.value === target &&
         page.value === requestedPage &&
-        pageSize.value === requestedPageSize,
+        pageSize.value === requestedSize &&
+        editorRevision === revision,
     );
     recordsLoading.value = true;
+    recordsLoaded.value = false;
+    records.value = [];
+    total.value = 0;
     try {
-      if (targetCase) {
-        const result = await procurementApi.getInspection(targetCase, current.signal);
-        if (!current.isCurrent()) return;
-        if (
-          result.case.id !== targetCase ||
-          result.case.receiptLineId !== result.receiptLineId ||
-          (targetLine && result.receiptLineId !== targetLine)
-        )
-          throw new Error('指定检验记录与到货明细不匹配');
-        lineId.value = result.receiptLineId;
-        records.value = [result.case];
-        focusedSourceRoundNo.value = result.sourceRoundNo;
-        total.value = 1;
-        if (!line.value && !loading.value) void loadDetail();
-      } else {
-        const result = await procurementApi.receiptCases(
-          targetLine,
-          { page: requestedPage, pageSize: requestedPageSize },
-          current.signal,
-        );
-        if (!current.isCurrent()) return;
-        if (result.items.some((record) => record.receiptLineId !== targetLine))
-          throw new Error('检验历史与到货明细不匹配');
-        records.value = result.items;
-        total.value = result.total;
+      const result = await procurementApi.inspectionReports(
+        target,
+        { page: requestedPage, pageSize: requestedSize },
+        current.signal,
+      );
+      if (!current.isCurrent()) return false;
+      if (
+        result.page !== requestedPage ||
+        result.pageSize !== requestedSize ||
+        !Number.isSafeInteger(result.total) ||
+        result.total < 0 ||
+        (result.currentReportId !== null &&
+          (typeof result.currentReportId !== 'string' || !result.currentReportId)) ||
+        (result.total === 0) !== (result.currentReportId === null) ||
+        result.items.some((record) => record.receiptLineId !== target) ||
+        new Set(result.items.map((record) => record.id)).size !== result.items.length ||
+        result.items.length > requestedSize ||
+        result.items.length > result.total
+      )
+        throw new Error('检验报告目录不完整或与到货物料不匹配，请刷新核对');
+      if (currentReportId.value !== result.currentReportId) {
+        currentRead.invalidate();
+        currentReport.value = null;
+        currentReportError.value = '';
       }
-      recordsError.value = '';
+      records.value = result.items;
+      total.value = result.total;
+      currentReportId.value = result.currentReportId;
       recordsLoaded.value = true;
+      recordsError.value = '';
+      const verified = await loadCurrentReport(verifyCurrent);
+      return current.isCurrent() && verified;
     } catch (cause) {
       if (current.isCurrent()) {
-        recordsError.value = targetCase
-          ? '指定检验记录读取失败或不属于此到货明细；未切换到其他记录，请重试或查看全部历史。'
-          : '检验历史加载失败，请重试；已显示的内容为上次读取结果。';
-        EMessage.error(cause, '检验历史加载失败');
+        recordsError.value = '检验报告目录读取失败，不能登记或修订；请刷新重试。';
+        EMessage.error(cause, '检验报告目录读取失败');
       }
+      return false;
     } finally {
       if (current.isCurrent()) recordsLoading.value = false;
     }
   }
-  async function refresh(): Promise<void> {
-    if (actions.command.busy.value) return;
-    const latest = await loadDetail();
-    if (latest && actions.visible.value && !actions.command.locked.value)
-      await actions.check(latest);
-    if (activeTab.value === 'history') await loadRecords();
+  async function showReport(id: string): Promise<QualityIncomingInspectionReportItem | null> {
+    if (!visible.value || !reportRead.isActive() || !id) return null;
+    reportSelectionRevision += 1;
+    const target = lineId.value,
+      revision = editorRevision;
+    if (focusedReportId.value !== id) selectedReport.value = null;
+    focusedReportId.value = id;
+    const current = reportRead.begin(
+      () =>
+        visible.value &&
+        focusedReportId.value === id &&
+        lineId.value === target &&
+        editorRevision === revision,
+    );
+    reportLoading.value = true;
+    try {
+      const result = await procurementApi.getInspection(id, current.signal);
+      if (!current.isCurrent()) return null;
+      if (result.id !== id || (target && result.receiptLineId !== target))
+        throw new Error('报告不属于当前到货物料，请核对来源');
+      selectedReport.value = result;
+      reportError.value = '';
+      return result;
+    } catch (cause) {
+      if (current.isCurrent()) {
+        reportError.value = '指定报告读取失败，请重新读取；不会替换为其他报告。';
+        EMessage.error(cause, '进料检验报告读取失败');
+      }
+      return null;
+    } finally {
+      if (current.isCurrent()) reportLoading.value = false;
+    }
   }
-  async function open(id: string, caseId = ''): Promise<boolean> {
-    if (visible.value && !(await close())) return false;
-    if (!id && !caseId) return false;
-    detailRead.invalidate();
-    historyRead.invalidate();
+  function selectCurrentReport(): void {
+    if (!currentReportReady.value || !currentReport.value) return;
+    reportSelectionRevision += 1;
+    reportRead.invalidate();
+    selectedReport.value = currentReport.value;
+    focusedReportId.value = currentReport.value.id;
+    reportError.value = '';
+  }
+  async function viewCurrentReport(): Promise<void> {
+    if (!canRead.value) return;
+    const selection = reportSelectionRevision;
+    if (!(await loadRecords(true)) || reportSelectionRevision !== selection) return;
+    selectCurrentReport();
+    activeTab.value = editing.value ? 'history' : 'current';
+  }
+  function captureDraft(): () => boolean {
+    const target = lineId.value,
+      draft = form.value,
+      editor = editorRevision,
+      revision = draftRevision,
+      draftMode = mode.value;
+    return () =>
+      visible.value &&
+      sourceRead.isActive() &&
+      editorRevision === editor &&
+      lineId.value === target &&
+      form.value === draft &&
+      mode.value === draftMode &&
+      draftRevision === revision;
+  }
+  async function reviseCurrentReport(): Promise<void> {
+    if (!canRevise.value) return;
+    const isCurrent = captureDraft(),
+      id = currentReportId.value,
+      selection = reportSelectionRevision;
+    checking.value = true;
+    try {
+      if (
+        !(await loadDetail()) ||
+        !(await loadRecords(true)) ||
+        !isCurrent() ||
+        reportSelectionRevision !== selection
+      )
+        return;
+      if (currentReportId.value !== id || !currentReport.value || !sourceReady.value) {
+        EMessage.warning('当前报告或到货已变化，请先核对当前报告后修订');
+        return;
+      }
+      replaceDraft(correctionInboundInspection(currentReport.value));
+      mode.value = 'revise';
+      activeTab.value = 'current';
+    } finally {
+      checking.value = false;
+    }
+  }
+  async function cancelEditing(): Promise<void> {
+    if (!editing.value || locked.value) return;
+    if (mode.value === 'register') {
+      await close();
+      return;
+    }
+    const isCurrent = captureDraft();
+    if (dirty.value) {
+      try {
+        await RouteMessageBox.confirm('本次修订尚未保存，确定放弃修订吗？', '取消修订', {
+          type: 'warning',
+          confirmButtonText: '放弃修订',
+        });
+      } catch {
+        return;
+      }
+    }
+    if (!isCurrent() || locked.value) return;
+    replaceDraft(initialInboundInspection());
+    mode.value = 'view';
+    activeTab.value = 'current';
+    reportRead.invalidate();
+    reportSelectionRevision += 1;
+    focusedReportId.value = currentReportId.value ?? '';
+    selectedReport.value = currentReport.value;
+    reportError.value = '';
+    const selection = reportSelectionRevision;
+    checking.value = true;
+    try {
+      if ((await loadRecords(true)) && reportSelectionRevision === selection) selectCurrentReport();
+    } finally {
+      checking.value = false;
+    }
+  }
+  async function save(): Promise<void> {
+    if (!canSave.value) return;
+    const body = inboundInspectionInput(form.value),
+      target = lineId.value,
+      isCurrent = captureDraft();
+    if (!body) return;
+    checking.value = true;
+    try {
+      if (
+        !(await loadDetail()) ||
+        !(await loadRecords(true)) ||
+        !isCurrent() ||
+        !sourceReady.value ||
+        !currentReportReady.value
+      )
+        return;
+      if ((body.previousRecordId ?? null) !== currentReportId.value) {
+        EMessage.warning('当前报告已变化，填写已保留；请核对当前报告后重新修订');
+        return;
+      }
+      await command.run(
+        {
+          intentType: 'quality.incoming-report.record',
+          params: { receiptLineId: target },
+          query: {},
+          body,
+        },
+        async (key) => {
+          const record = await procurementApi.inspectReceipt(target, body, key);
+          let detailsMatch = false;
+          try {
+            detailsMatch =
+              JSON.stringify(normalizeJsonTable(record?.inspectionDetails)) ===
+              JSON.stringify(body.inspectionDetails);
+          } catch {
+            // 不完整的成功响应仍按结果未知处理，保留原键和完整请求。
+          }
+          if (
+            !record ||
+            record.receiptLineId !== target ||
+            !record.id ||
+            !record.reportNo ||
+            !detailsMatch ||
+            record.inspectionMethod !== body.inspectionMethod ||
+            Number(record.qualifiedQuantity) !== body.qualifiedQuantity ||
+            Number(record.unqualifiedQuantity) !== body.unqualifiedQuantity ||
+            record.previousRecordId !== (body.previousRecordId ?? null) ||
+            record.correctionReason !== (body.correctionReason ?? null) ||
+            Date.parse(record.inspectedAt) !== Date.parse(body.inspectedAt) ||
+            record.expiresOn !== (body.expiresOn ?? null) ||
+            record.remark !== (body.remark ?? null) ||
+            record.evidence !== (body.evidence ?? null)
+          )
+            throw new RequestError('检验报告保存结果不完整，请核对报告后重试本次提交', 502);
+          return record;
+        },
+        body.previousRecordId ? '修订报告已保存，历史版本已保留' : '进料检验报告已登记',
+      );
+    } catch (cause) {
+      EMessage.error(cause, '检验报告核对失败，当前填写已保留');
+    } finally {
+      checking.value = false;
+    }
+  }
+  async function beginRegistration(): Promise<void> {
+    if (
+      mode.value !== 'view' ||
+      focusedReportId.value ||
+      !sourceReady.value ||
+      !currentReportReady.value ||
+      currentReportId.value
+    )
+      return;
+    replaceDraft(initialInboundInspection(), true);
+    mode.value = 'register';
+    activeTab.value = 'current';
+    await applyLastTemplate();
+  }
+  async function open(id: string, reportId = ''): Promise<boolean> {
+    const opening = ++openingRevision;
+    if (!sourceRead.isActive()) return false;
+    if (visible.value) {
+      const closed = await close();
+      if (opening !== openingRevision || (!closed && visible.value)) return false;
+    }
+    if (!sourceRead.isActive() || opening !== openingRevision) return false;
+    const revision = ++editorRevision;
+    const isCurrent = (): boolean =>
+      visible.value && editorRevision === revision && sourceRead.isActive();
     lineId.value = id;
     line.value = null;
     error.value = '';
-    focusedCaseId.value = caseId;
-    focusedSourceRoundNo.value = undefined;
     records.value = [];
-    total.value = 0;
-    page.value = 1;
-    pageSize.value = 10;
-    recordsError.value = '';
     recordsLoaded.value = false;
-    activeTab.value = caseId ? 'history' : 'current';
+    recordsError.value = '';
+    currentReportId.value = null;
+    currentReport.value = null;
+    currentReportError.value = '';
+    selectedReport.value = null;
+    reportError.value = '';
+    focusedReportId.value = '';
+    page.value = 1;
+    total.value = 0;
+    replaceDraft(initialInboundInspection());
+    mode.value = 'view';
+    activeTab.value = 'current';
     visible.value = true;
-    if (id) void loadDetail();
-    if (caseId) void loadRecords();
-    return true;
+    if (reportId) {
+      const loadedReport = await showReport(reportId);
+      if (!loadedReport || !isCurrent()) return false;
+      lineId.value = loadedReport.receiptLineId;
+    }
+    if (!(await loadDetail()) || !isCurrent()) return false;
+    if (!(await loadRecords(true)) || !isCurrent()) return false;
+    if (!reportId) {
+      if (currentReportId.value) selectCurrentReport();
+      else await beginRegistration();
+    }
+    return isCurrent();
   }
   async function close(): Promise<boolean> {
-    if (actions.command.busy.value) return false;
-    if ((actions.visible.value || actions.command.locked.value) && !(await actions.close()))
+    const revision = editorRevision,
+      draft = form.value,
+      input = JSON.stringify(draft);
+    if (checking.value || !(await command.canClose(dirty.value))) return false;
+    if (
+      editorRevision !== revision ||
+      form.value !== draft ||
+      (JSON.stringify(draft) !== input && dirty.value)
+    )
       return false;
+    invalidateEditor();
     visible.value = false;
-    detailRead.invalidate();
+    sourceRead.invalidate();
     historyRead.invalidate();
+    currentRead.invalidate();
+    reportRead.invalidate();
+    templateRead.invalidate();
     return true;
   }
-  async function showAllRecords(): Promise<void> {
-    if (!lineId.value) return;
-    historyRead.invalidate();
-    focusedCaseId.value = '';
-    focusedSourceRoundNo.value = undefined;
-    records.value = [];
-    recordsError.value = '';
-    recordsLoaded.value = false;
-    page.value = 1;
-    await loadRecords();
+  async function refresh(): Promise<void> {
+    if (!canRead.value) return;
+    const revision = editorRevision,
+      previousHead = currentReportId.value,
+      focused = focusedReportId.value,
+      selection = reportSelectionRevision,
+      currentMode = mode.value,
+      wasViewingCurrent = mode.value === 'view' && focused && focused === previousHead;
+    if (!lineId.value && focused) {
+      const report = await showReport(focused);
+      if (!report || !visible.value || editorRevision !== revision) return;
+      lineId.value = report.receiptLineId;
+    }
+    const source = await loadDetail();
+    if (!visible.value || editorRevision !== revision || !sourceRead.isActive()) return;
+    if (!(await loadRecords(true))) return;
+    if (!visible.value || editorRevision !== revision || !sourceRead.isActive()) return;
+    // A user selection made while refreshing takes precedence over this read's original focus.
+    if (reportSelectionRevision !== selection || mode.value !== currentMode) return;
+    if (wasViewingCurrent || (!focused && mode.value === 'view' && currentReportId.value))
+      selectCurrentReport();
+    else if (focused) await showReport(focused);
+    if (!visible.value || editorRevision !== revision || !sourceRead.isActive()) return;
+    if (source && !focusedReportId.value && mode.value === 'view') await beginRegistration();
+    if (mode.value === 'register' && activeTab.value === 'current') await applyLastTemplate();
   }
   async function changePage(value: number): Promise<void> {
-    if (value === page.value) return;
-    page.value = value;
+    if (!canRead.value || value === page.value) return;
     records.value = [];
     recordsLoaded.value = false;
+    total.value = 0;
+    page.value = value;
     await loadRecords();
   }
   async function changePageSize(value: number): Promise<void> {
-    pageSize.value = value;
-    page.value = 1;
+    if (!canRead.value || value === pageSize.value) return;
     records.value = [];
     recordsLoaded.value = false;
+    total.value = 0;
+    pageSize.value = value;
+    page.value = 1;
     await loadRecords();
-  }
-  function beginAction(): void {
-    if (blocked.value || !line.value || isReceiptVoided(line.value) || actions.visible.value)
-      return;
-    if (reviewingCase.value) actions.openInspection(line.value, 'inspect', reviewingCase.value);
-    else actions.openInspection(line.value, 'review');
   }
   watch(
     activeTab,
-    (value) => {
-      if (!visible.value) return;
-      if (value === 'history' && !recordsLoaded.value) void loadRecords();
-      else if (value !== 'history') historyRead.invalidate();
+    (tab) => {
+      if (tab !== 'current') templateRead.invalidate();
     },
     { flush: 'sync' },
   );
@@ -230,28 +686,42 @@ export function useInboundInspection(onChanged: () => void) {
     loading,
     error,
     activeTab,
+    mode,
+    editing,
+    form,
+    dirty,
+    draftConflict,
     records,
     recordsLoading,
+    recordsLoaded,
     recordsError,
     page,
     pageSize,
     total,
-    focusedCaseId,
-    focusedSourceRoundNo,
-    actions,
-    reviewingCase,
-    currentCase,
-    currentInspection,
-    currentCaseRoundNo,
-    contextLine,
-    busy,
-    blocked,
+    currentReportId,
+    currentReportLoading,
+    currentReportError,
+    selectedReport,
+    reportLoading,
+    reportError,
+    focusedReportId,
+    command,
+    locked,
+    checking,
+    templateLoading,
+    canRead,
+    canRevise,
+    canSave,
     open,
     close,
     refresh,
-    showAllRecords,
+    loadRecords,
+    showReport,
+    viewCurrentReport,
+    reviseCurrentReport,
+    cancelEditing,
+    save,
     changePage,
     changePageSize,
-    beginAction,
   };
 }

@@ -1,24 +1,15 @@
 # 未解决冲突索引
 
-本索引只维护当前仍存在的业务定义冲突、文档与代码或 migration 差异，记录双方证据、影响和待处理问题，不另行定义业务规则。已有明确取代依据且当前文档与实现一致的事项退出本索引，既有引用改指所属模块或 ADR；未批准设想及待验收、待正式测试事项见[路线图](roadmap.md)。实现存在不代表设计获批或用户验收通过。
+这里只记已发现、仍待处理的冲突。每项写明哪些文档、代码、测试或 migration 互不一致，影响什么，以及还需谁确认或修改。相关内容核对一致后即移除该条，修订历史可在 Git 中查阅。
 
-| 编号 | 主题 | 类型／当前状态 | 待处理 |
-| --- | --- | --- | --- |
-| [CO-11](#co-11) | 暂缓测试期间的占位方式 | 测试策略禁止可执行占位，tests 入口说明与存量用例仍使用 it.todo | 核对存量保留依据并统一说明与入口，保留重要覆盖缺口 |
-| [CO-12](#co-12) | 产出数量列的物理类型 | 公共单条数量 INT 约定与部分 BIGINT 列不一致 | 明确为设计例外，或通过追加迁移统一类型 |
+## Product 人员候选入口
 
-## CO-11
+[Product 候选权限规则](../apps/api/src/modules/product/docs/product-rules.md)仍声明 `/api/product/users/options` 供工艺路线和生产任务选择负责人，[权限测试](../apps/api/src/modules/product/presentation/http/__tests__/product.controller.test.ts)也保留 `userOptions`；当前 [ProductController](../apps/api/src/modules/product/presentation/http/product.controller.ts)没有该方法。双方不一致导致对应测试类型检查失败。待明确该入口的退役边界及人员候选归属后，由 Product 同步所有者文档与权限测试；不据此恢复旧接口或删除权限覆盖。
 
-**暂缓正式测试期间，文字 TODO 与可执行占位的维护方式不一致。**
+## 库存余额的测试清理边界
 
-- 规范：[测试策略](testing-strategy.md#暂缓完善测试集期间的存量清理)要求重要旧覆盖原位仅保留文字恢复说明，不保留 `it.todo` 等可执行占位。
-- 入口说明与实现：[tests README](../tests/README.md#当前内容)声明逐场景登记 `it.todo`；[库存流水入口](../tests/integration/inventory/inventory-ledger.mysql.test.ts)及[生产报工入口](../tests/integration/production/execution/production-reporting-facts.mysql.test.ts)仍包含相应注册。
-- 影响与待处理：入口说明和实际测试发现方式可能使后续维护采用不同的暂停方案。核对存量占位的保留依据并统一 README 与入口，保留测试目的、重要性及恢复条件；不得将 TODO 计为通过，也不据此启动尚未获授权的正式测试补全。
+[Inventory 余额规则](../apps/api/src/modules/inventory/docs/database/inventory-ledger-and-inbound.md#71-inventory_batch_balance)要求拒绝负余额，测试清理例外限于隔离库。[库存基线触发器](../packages/database/migrations/202611020312-baseline-inventory-triggers.up.sql)对流水检查库范围，对批次余额、精确版本余额的四处防负校验仅检查会话状态。需由 Inventory 核对两处投影的保护范围及存量余额，再确定增量约束。
 
-## CO-12
+## 到站完成记录的报工量
 
-**部分产出单条数量及计划快照仍为 BIGINT，公共规范要求 INT。**
-
-- 规范：[统一类型规则](database-conventions.md#统一类型与状态规则)规定单条数量采用 `INT`，汇总余额按容量使用 `BIGINT`。
-- 现行结构：[结案设计](../apps/api/src/modules/production/docs/database/production-termination.md)如实列出 `production_batch_closeout.available_quantity/extra_quantity/additional_scrap_quantity` 及 `production_output_revision.planned_quantity/additional_scrap_quantity` 为 `BIGINT UNSIGNED`。现行[生产基线](../packages/database/migrations/202611020111-baseline-production-tables.up.sql)保留该物理类型；基线合并不改变未裁决的业务类型取舍。
-- 影响与待决：这些列仍受 `99999999` 上限约束，类型差异不授予更大业务数量范围，也不直接证明数量计算错误。需明确保留为类型例外，还是按不可变迁移规则追加成对迁移统一；不通过改文档字段类型掩盖现行结构。历史累计 `existing_scrap_quantity` 的容量用途另行区分，不与上述单条量一并推断。
+[Production 到站记录](../apps/api/src/modules/production/docs/database/execution-traceability-quality.md#production_tracking_visit)约定在完成时保存盘量。[完成状态 CHECK](../packages/database/migrations/202611090010-production-tracking-workbench.up.sql)在完成分支仅校验数量区间，数量为空时结果为 UNKNOWN；[完成触发器](../packages/database/migrations/202611090040-retire-production-execution.up.sql)对更新另有非空守卫。数据库插入路径仍可表达完成但缺量的记录。需由 Production 核对既有完成记录，明确缺量时可采信的依据及数据库约束。

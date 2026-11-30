@@ -5,12 +5,12 @@
         inline
         @submit.prevent="search"
       >
-        <el-form-item label="质检 / 到货 / 采购 / 物料">
+        <el-form-item label="到货 / 采购 / 供应商 / 物料">
           <el-input
             v-model="keyword"
             clearable
             maxlength="100"
-            placeholder="单号、供应商、名称或版本"
+            placeholder="搜索单号、供应商、物料或版本"
           />
         </el-form-item>
         <el-form-item>
@@ -26,35 +26,29 @@
     </div>
     <div class="table-panel">
       <TableToolbar>
-        <template #actions
-          ><el-button
-            type="primary"
-            @click="createOrder"
-            >新建质检主单</el-button
-          ></template
-        >
+        <template #actions><InlineHint>展开到货即可填写或查看检验报告。</InlineHint></template>
         <template #tools>
           <el-button
             text
+            :disabled="loading"
             @click="expandPage"
-            >展开当前页主单</el-button
+            >展开当前页到货单</el-button
           >
           <el-button
             text
             @click="collapsePage"
-            >收起当前页主单</el-button
+            >收起当前页到货单</el-button
           >
           <el-button
             :icon="Refresh"
             text
             circle
             :loading="loading"
-            aria-label="刷新质检主单"
+            aria-label="刷新到货目录"
             @click="load"
           />
         </template>
       </TableToolbar>
-      <div class="list-hint"></div>
       <el-alert
         v-if="error"
         :title="error"
@@ -63,228 +57,101 @@
         show-icon
         class="list-notice"
       />
-      <div
-        v-if="focusedLineId || locationError || locationLoading"
-        class="location-bar"
-      >
-        <span v-if="locationLoading">正在定位当前到货归属…</span>
-        <span v-else-if="locationError">{{ locationError }}</span>
-        <span v-else
-          >当前定位：到货行 ID：<strong class="identity-value">{{ focusedLineId }}</strong></span
-        >
-        <el-button
-          v-if="locationError"
-          link
-          type="primary"
-          @click="list.revealLine(detail?.openedLineId ?? focusedLineId)"
-          >重试列表定位</el-button
-        >
-        <el-button
-          link
-          type="primary"
-          @click="clearLocation"
-          >清除列表定位</el-button
-        >
-      </div>
       <section
-        v-if="focusedReceipt && !focusedIsInPage"
+        v-if="(focusedReceipt && !focusedIsInPage) || locationError || locationLoading"
         class="located-block"
-        :class="focusedOrder ? 'document-block' : 'located-receipt'"
+        aria-label="跳转目标"
       >
-        <div
-          v-if="focusedOrder"
-          class="document-heading"
-        >
-          <div class="order-identity located-identity">
-            <span class="order-title">
-              质检单 <span class="order-number">{{ focusedOrder.inspectionNo }}</span>
-            </span>
-            <el-tag
-              size="small"
-              effect="plain"
-              >当前定位</el-tag
-            >
-            <p
-              v-if="focusedOrder?.remark"
-              class="order-remark"
-            >
-              <span class="remark-label">主单备注</span>{{ focusedOrder.remark }}
-            </p>
-          </div>
-          <span class="document-meta">此到货不在当前目录页，不计入分页总数</span>
+        <div class="located-heading">
+          <strong>跳转目标</strong>
+          <el-button
+            :icon="Close"
+            text
+            circle
+            aria-label="关闭跳转目标"
+            @click="clearLocation"
+          />
         </div>
-        <InlineHint v-else>
-          <strong>该到货单尚未关联质检单。</strong>已定位到此到货，可继续查看明细和检验记录。
-        </InlineHint>
         <div
-          class="receipt-directory located-directory"
-          :class="{ 'unassigned-directory': !focusedOrder }"
+          v-if="locationLoading || locationError"
+          class="location-feedback"
         >
-          <div :class="{ 'receipt-tree': focusedOrder }">
-            <IncomingInspectionReceipt
-              :receipt="focusedReceipt.receipt"
-              :state="focusedReceipt"
-              :expanded="focusedExpanded"
-              :highlighted-line-id="focusedLineId"
-              @toggle="focusedExpanded = !focusedExpanded"
-              @retry="list.revealLine(focusedLineId)"
-              @associate="changeAssociation"
-              @open="openLine"
-            />
-          </div>
+          <InlineHint :tone="locationError ? 'danger' : 'info'">{{
+            locationError || '正在定位到货…'
+          }}</InlineHint>
+          <el-button
+            v-if="locationError"
+            link
+            type="primary"
+            @click="retryLocation"
+            >重试列表定位</el-button
+          >
         </div>
+        <p
+          v-if="focusedReceipt && !focusedIsInPage"
+          class="located-note"
+        >
+          此到货不在当前筛选页，不计入分页总数。
+        </p>
+        <IncomingInspectionReceipt
+          v-if="focusedReceipt && !focusedIsInPage"
+          :receipt="focusedReceipt.receipt"
+          :state="focusedReceipt"
+          :expanded="focusedExpanded"
+          :highlighted-line-id="focusedLineId"
+          @toggle="toggleFocused"
+          @retry="retryLocation"
+          @open="openLine"
+        />
       </section>
       <div
         v-loading="loading"
-        class="order-list"
+        class="receipt-list"
       >
         <el-empty
-          v-if="!groups.length && !loading && !error"
-          description="当前筛选下暂无质检主单，可新建并选择未关联到货"
+          v-if="!rows.length && !loading && !error"
+          description="当前筛选下暂无到货，可调整查询"
           :image-size="72"
         />
-        <section
-          v-for="group in groups"
-          :key="group.order.id"
-          class="document-block"
-        >
-          <div class="document-heading">
-            <div class="order-identity">
-              <span class="order-title-group">
-                <DisclosureToggle
-                  :expanded="expandedOrders.has(group.order.id)"
-                  :label="`质检单 ${group.order.inspectionNo}的到货`"
-                  @toggle="toggleOrder(group)"
-                />
-                <span class="order-title"
-                  >质检单 <span class="order-number">{{ group.order.inspectionNo }}</span></span
-                >
-              </span>
-              <p
-                v-if="group.order.remark"
-                class="order-remark"
-              >
-                <span class="remark-label">主单备注</span>{{ group.order.remark }}
-              </p>
-              <span class="document-meta"
-                >创建于 {{ formatDateTimeForDisplay(group.order.createdAt) }}</span
-              >
-            </div>
-            <div class="order-actions">
-              <el-button
-                link
-                type="primary"
-                @click="manageOrder(group.order)"
-                >调整关联</el-button
-              >
-              <el-button
-                link
-                type="primary"
-                @click="editRemark(group.order)"
-                >编辑备注</el-button
-              >
-            </div>
-          </div>
-          <div
-            v-if="expandedOrders.has(group.order.id)"
-            v-loading="group.loading"
-            class="receipt-directory"
-          >
-            <div
-              v-if="group.error"
-              class="directory-error"
-            >
-              <InlineHint tone="danger">{{ group.error }}</InlineHint
-              ><el-button
-                link
-                type="primary"
-                @click="loadReceipts(group)"
-                >重新读取到货目录</el-button
-              >
-            </div>
-            <template v-else>
-              <el-empty
-                v-if="group.loaded && !group.receipts.length"
-                :description="
-                  group.total === 0
-                    ? '该质检单当前没有关联到货，单号仍保留'
-                    : '当前页暂无关联到货，请切换分页或刷新目录'
-                "
-                :image-size="56"
-              />
-              <div
-                v-if="group.receipts.length"
-                class="receipt-tree"
-              >
-                <IncomingInspectionReceipt
-                  v-for="receipt in group.receipts"
-                  :key="receipt.receiptId"
-                  :receipt="receipt"
-                  :state="group.lines[receipt.receiptId]"
-                  :expanded="group.expandedReceipts.has(receipt.receiptId)"
-                  :highlighted-line-id="focusedLineId"
-                  @toggle="toggleReceipt(group, receipt)"
-                  @retry="loadLines(group, receipt)"
-                  @associate="changeAssociation"
-                  @open="openLine"
-                />
-              </div>
-            </template>
-            <PaginationFooter
-              v-if="group.total >= 10"
-              class="receipt-pagination"
-              :total="group.total"
-              :current-page="group.page"
-              :page-size="10"
-              :show-page-size="false"
-              :disabled="group.loading"
-              total-suffix="张关联到货"
-              @page-change="changeReceiptPage(group, $event)"
-            />
-          </div>
-        </section>
+        <IncomingInspectionReceipt
+          v-for="receipt in rows"
+          :key="receipt.receiptId"
+          :receipt="receipt"
+          :state="states[receipt.receiptId]"
+          :expanded="expandedReceipts.has(receipt.receiptId)"
+          :highlighted-line-id="focusedLineId"
+          @toggle="toggleReceipt(receipt)"
+          @retry="loadLines(receipt)"
+          @open="openLine"
+        />
       </div>
       <PaginationFooter
         :total="total"
         :current-page="page"
         :page-size="pageSize"
-        total-suffix="张质检主单"
         :disabled="loading"
+        total-suffix="张到货单"
         @page-change="changePage"
         @update:page-size="changePageSize"
       />
     </div>
     <InboundInspectionDetailDialog
       ref="detail"
-      allow-association
-      @changed="load"
-      @record-focus-cleared="clearRecordLocation"
-      @change-association="changeAssociationById"
-    />
-    <IncomingInspectionOrderAssociationDialog
-      ref="association"
       @changed="load"
     />
   </section>
 </template>
 <script setup lang="ts">
-import { nextTick, onActivated, onScopeDispose, ref, watch } from 'vue';
+import { nextTick, onActivated, onDeactivated, onScopeDispose, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Refresh } from '@element-plus/icons-vue';
-import DisclosureToggle from '../../components/DisclosureToggle.vue';
-import type {
-  QualityIncomingInspectionOrderItem,
-  QualityIncomingInspectionReceiptItem,
-} from '@company/contracts';
+import { Close, Refresh } from '@element-plus/icons-vue';
 import PaginationFooter from '../../components/PaginationFooter.vue';
 import TableToolbar from '../../components/TableToolbar.vue';
 import InlineHint from '../../components/InlineHint.vue';
 import { EMessage } from '../../utils/message';
-import { formatDateTimeForDisplay } from '../../utils/date';
 import { useTabsStore } from '../../stores/tabs';
-import { useIncomingInspectionOrders } from './composables/useIncomingInspectionOrders';
+import { useIncomingInspectionReceipts } from './composables/useIncomingInspectionReceipts';
 import IncomingInspectionReceipt from './components/IncomingInspectionReceipt.vue';
-import IncomingInspectionOrderAssociationDialog from './components/IncomingInspectionOrderAssociationDialog.vue';
 import InboundInspectionDetailDialog from '../procurement/components/InboundInspectionDetailDialog.vue';
 
 defineOptions({ name: 'InboundInspectionsPage' });
@@ -294,93 +161,73 @@ let navigating = false;
 const hasExplicitEntry = (): boolean =>
   navigating ||
   (route.name === 'quality-inbound-inspections' &&
-    [route.query.receiptLineId, route.query.caseId].some(
+    [route.query.receiptLineId, route.query.reportId].some(
       (value) => typeof value === 'string' && value.length > 0,
     ));
-const list = useIncomingInspectionOrders({ hasExplicitEntry, isNavigating: () => navigating });
+const list = useIncomingInspectionReceipts(hasExplicitEntry);
 const {
   keyword,
-  groups,
-  expandedOrders,
+  rows,
+  states,
+  expandedReceipts,
   page,
   pageSize,
   total,
   loading,
   error,
   focusedReceipt,
-  focusedOrder,
   focusedLineId,
+  focusedExpanded,
   focusedIsInPage,
   locationLoading,
   locationError,
   load,
-  search,
-  reset,
-  changePage,
-  changePageSize,
-  toggleOrder,
+  search: searchReceipts,
+  reset: resetReceipts,
+  changePage: changeReceiptsPage,
+  changePageSize: changeReceiptsPageSize,
   toggleReceipt,
-  loadReceipts,
+  toggleFocused,
   loadLines,
-  changeReceiptPage,
   expandPage,
   collapsePage,
 } = list;
 const detail = ref<InstanceType<typeof InboundInspectionDetailDialog>>();
-const association = ref<InstanceType<typeof IncomingInspectionOrderAssociationDialog>>();
-const focusedExpanded = ref(true);
-let revealedLineId = '';
-function revealOpenedLine(id: string): void {
-  if (id === revealedLineId) return;
-  revealedLineId = id;
-  focusedExpanded.value = true;
-  void list.revealLine(id);
-}
-async function createOrder(): Promise<void> {
-  await association.value?.open('create');
-}
-async function manageOrder(order: QualityIncomingInspectionOrderItem): Promise<void> {
-  await association.value?.open('manage', order);
-}
-async function editRemark(order: QualityIncomingInspectionOrderItem): Promise<void> {
-  await association.value?.open('remark', order);
-}
-async function changeAssociation(receipt: QualityIncomingInspectionReceiptItem): Promise<void> {
-  await association.value?.open('move', undefined, receipt);
-}
-async function changeAssociationById(receiptId: string): Promise<void> {
-  const findReceipt = () => {
-    if (focusedReceipt.value?.receipt.receiptId === receiptId) return focusedReceipt.value.receipt;
-    return groups.value
-      .flatMap((group) => group.receipts)
-      .find((receipt) => receipt.receiptId === receiptId);
-  };
-  let receipt = findReceipt();
-  if (!receipt && detail.value?.openedLineId) {
-    await list.revealLine(detail.value.openedLineId);
-    receipt = findReceipt();
-  }
-  if (!receipt) {
-    EMessage.warning('到货归属尚未定位，请重试列表定位后再调整关联。');
-    return;
-  }
-  await association.value?.open('move', undefined, receipt);
-}
+let locationTarget = '';
+let active = true;
+let navigationRevision = 0;
 async function clearLocation(): Promise<void> {
+  navigationRevision += 1;
+  pendingLocate = false;
   list.clearLocation();
+  locationTarget = '';
   accepted = {};
   consumed = JSON.stringify(['', '']);
+  if (route.name !== 'quality-inbound-inspections') return;
   const query = { ...route.query };
   delete query.receiptLineId;
-  delete query.caseId;
+  delete query.reportId;
   await router.replace({ query });
 }
-watch(
-  () => detail.value?.openedLineId,
-  (id) => {
-    if (id && route.name === 'quality-inbound-inspections') revealOpenedLine(id);
-  },
-);
+async function search(): Promise<void> {
+  await clearLocation();
+  await searchReceipts();
+}
+async function reset(): Promise<void> {
+  await clearLocation();
+  await resetReceipts();
+}
+async function changePage(value: number): Promise<void> {
+  await clearLocation();
+  await changeReceiptsPage(value);
+}
+async function changePageSize(value: number): Promise<void> {
+  await clearLocation();
+  await changeReceiptsPageSize(value);
+}
+async function retryLocation(): Promise<void> {
+  if (locationTarget) await list.revealLine(locationTarget);
+}
 onScopeDispose(
   useTabsStore().registerCloseGuard(
     'quality-inbound-inspections',
@@ -391,58 +238,46 @@ let pendingLocate = false;
 let consumed = '';
 let accepted: Record<string, string> = {};
 let routeRevision = 0;
-async function navigate(id: string, caseId = '', matches = () => true): Promise<boolean> {
-  if (navigating) return false;
+async function navigate(id: string, reportId = '', matches = () => true): Promise<boolean> {
+  if (navigating || !active || route.name !== 'quality-inbound-inspections') return false;
   if (detail.value?.locked) {
     EMessage.warning('请先确认当前检验操作结果再切换');
     return false;
   }
+  const operation = ++navigationRevision;
+  const revision = routeRevision;
+  const current = (): boolean =>
+    active &&
+    route.name === 'quality-inbound-inspections' &&
+    revision === routeRevision &&
+    operation === navigationRevision &&
+    matches();
   navigating = true;
   try {
     if (detail.value?.visible && !(await detail.value.close())) return false;
-    if (!matches()) return false;
-    revealedLineId = '';
-    const succeeded = (await detail.value?.open(id, caseId)) ?? false;
-    const openedLineId = detail.value?.openedLineId;
-    if (succeeded && openedLineId && matches()) revealOpenedLine(openedLineId);
-    return succeeded;
+    if (!current()) return false;
+    const succeeded = (await detail.value?.open(id, reportId)) ?? false;
+    return succeeded && current();
   } finally {
     navigating = false;
-    if (pendingLocate) {
+    if (pendingLocate && active && route.name === 'quality-inbound-inspections') {
       pendingLocate = false;
       void locate();
     }
   }
 }
-async function openLine(id: string, caseId = '') {
-  if (!(await navigate(id, caseId))) return;
-  accepted = { receiptLineId: id, ...(caseId ? { caseId } : {}) };
-  consumed = JSON.stringify([id, caseId]);
-  const query = { ...route.query };
-  query.receiptLineId = id;
-  if (caseId) query.caseId = caseId;
-  else delete query.caseId;
-  await router.replace({ name: 'quality-inbound-inspections', query });
-}
-async function clearRecordLocation() {
-  const id = detail.value?.openedLineId;
-  if (!id) return;
-  accepted = { receiptLineId: id };
-  consumed = JSON.stringify([id, '']);
-  const query = { ...route.query };
-  query.receiptLineId = id;
-  delete query.caseId;
-  await router.replace({ name: 'quality-inbound-inspections', query });
+async function openLine(id: string, reportId = '') {
+  await navigate(id, reportId);
 }
 async function locate(): Promise<void> {
   const revision = routeRevision;
-  if (route.name !== 'quality-inbound-inspections') return;
+  if (!active || route.name !== 'quality-inbound-inspections') return;
   await nextTick();
   if (revision !== routeRevision || route.name !== 'quality-inbound-inspections') return;
   const lineId = typeof route.query.receiptLineId === 'string' ? route.query.receiptLineId : '';
-  const caseId = typeof route.query.caseId === 'string' ? route.query.caseId : '';
-  const token = JSON.stringify([lineId, caseId]);
-  if (!lineId && !caseId) {
+  const reportId = typeof route.query.reportId === 'string' ? route.query.reportId : '';
+  const token = JSON.stringify([lineId, reportId]);
+  if (!lineId && !reportId) {
     consumed = token;
     return;
   }
@@ -454,22 +289,30 @@ async function locate(): Promise<void> {
   consumed = token;
   const succeeded = await navigate(
     lineId,
-    caseId,
+    reportId,
     () => revision === routeRevision && route.name === 'quality-inbound-inspections',
   );
   if (revision !== routeRevision || route.name !== 'quality-inbound-inspections') return;
-  if (succeeded)
-    accepted = { ...(lineId ? { receiptLineId: lineId } : {}), ...(caseId ? { caseId } : {}) };
-  else {
+  if (succeeded && detail.value?.openedLineId) {
+    const openedLineId = detail.value.openedLineId;
+    locationTarget = openedLineId;
+    await list.revealLine(openedLineId);
+    if (revision !== routeRevision || route.name !== 'quality-inbound-inspections') return;
+    accepted = { receiptLineId: openedLineId, ...(reportId ? { reportId } : {}) };
+    consumed = JSON.stringify([openedLineId, reportId]);
+    const query = { ...route.query, ...accepted };
+    if (!reportId) delete query.reportId;
+    await router.replace({ query });
+  } else {
     const query = { ...route.query };
     delete query.receiptLineId;
-    delete query.caseId;
-    consumed = JSON.stringify([accepted.receiptLineId ?? '', accepted.caseId ?? '']);
+    delete query.reportId;
+    consumed = JSON.stringify([accepted.receiptLineId ?? '', accepted.reportId ?? '']);
     await router.replace({ query: { ...query, ...accepted } });
   }
 }
 watch(
-  () => [route.name, route.query.receiptLineId, route.query.caseId],
+  () => [route.name, route.query.receiptLineId, route.query.reportId],
   () => {
     routeRevision += 1;
     void locate();
@@ -477,14 +320,18 @@ watch(
   { immediate: true, flush: 'sync' },
 );
 onActivated(() => {
+  active = true;
   void locate();
 });
+const deactivate = (): void => {
+  active = false;
+  routeRevision += 1;
+  pendingLocate = false;
+};
+onDeactivated(deactivate);
+onScopeDispose(deactivate);
 </script>
 <style scoped>
-.identity-value {
-  color: var(--el-text-color-primary);
-  font-weight: 600;
-}
 .query-panel {
   padding: 20px 20px 4px;
   margin-bottom: 16px;
@@ -492,140 +339,45 @@ onActivated(() => {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
 }
+.query-panel :deep(.el-input) {
+  width: 315px;
+}
 .table-panel {
   overflow: hidden;
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
 }
-.list-hint {
-  padding: 2px 16px 12px;
+.receipt-list {
+  padding: 0 16px;
+  min-height: 120px;
 }
 .list-notice {
   margin: 0 16px 12px;
   width: auto;
 }
-.order-list {
-  min-width: 0;
-  min-height: 160px;
-}
-.document-block {
-  min-width: 0;
-  margin: 0 16px 18px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.document-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 8px 20px;
-  padding: 12px 16px;
-  background: var(--el-fill-color-light);
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  color: var(--el-text-color-primary);
-  font-size: 14px;
-}
-.document-meta {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
-}
-.order-identity {
+.located-heading,
+.location-feedback {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 20px;
-  min-width: 0;
-}
-.order-title {
-  font-size: 14px;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-.order-number {
-  color: var(--el-text-color-primary);
-  font-weight: 600;
-}
-.order-title-group {
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 100%;
+  gap: 8px 12px;
 }
-.order-actions {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  margin-left: auto;
-}
-.order-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
-}
-.order-remark {
-  flex: 1 1 160px;
-  min-width: 0;
-  margin: 0;
-  color: var(--el-text-color-regular);
-  font-size: 13px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.remark-label {
-  margin-right: 10px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-.receipt-directory {
-  min-width: 0;
-  min-height: 56px;
-  padding: 16px 16px 16px 24px;
-}
-.receipt-tree {
-  min-width: 0;
-  padding-left: 16px;
-  border-left: 1px solid var(--el-border-color);
-}
-.receipt-pagination {
+.located-heading {
   justify-content: space-between;
-  margin-top: 12px;
-  margin-left: 17px;
-  padding-right: 0;
-  padding-left: 0;
-  border-top: 1px solid var(--el-border-color-lighter);
 }
-.receipt-pagination :deep(.total-text) {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-.directory-error {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 0 4px 17px;
-}
-.location-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  padding: 0 16px 12px;
-  font-size: 13px;
-  color: var(--el-text-color-regular);
+.location-feedback {
+  margin-bottom: 12px;
 }
 .located-block {
-  border-color: var(--el-color-primary-light-5);
-}
-.located-receipt {
-  min-width: 0;
   margin: 0 16px 18px;
+  padding: 12px;
+  border: 1px solid var(--el-color-primary-light-5);
+  border-radius: 8px;
 }
-.located-directory {
-  padding-bottom: 16px;
-}
-.unassigned-directory {
-  padding: 12px 0 0;
+.located-note {
+  margin: 0 0 12px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 </style>

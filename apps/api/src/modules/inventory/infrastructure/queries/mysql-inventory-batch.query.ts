@@ -37,21 +37,16 @@ type SourceRow = RowDataPacket & {
   batch_id: number;
   inbound_id: number;
   inbound_detail_id: number;
-  production_output_allocation_id: number | null;
+  production_output_id: number | null;
   production_batch_id: number | null;
   work_order_id: number | null;
   procurement_receipt_line_id: number | null;
-  procurement_receipt_revision_id: number | null;
-  procurement_inspection_id: number | null;
-  procurement_allocation_id: number | null;
   inbound_no: string;
   provider: string | null;
   inbound_at: Date;
   inbound_number: string;
   transaction_id: number;
   source_type: InventoryBatchItem['sourceType'];
-  output_revision_id: number | null;
-  output_revision_no: number | null;
 };
 type TransactionRow = RowDataPacket & {
   id: number;
@@ -61,6 +56,11 @@ type TransactionRow = RowDataPacket & {
   stock_status: InventoryBatchTransactionItem['stockStatus'];
   reference_type: InventoryBatchTransactionItem['referenceType'];
   reference_detail_id: number;
+  reference_order_id: number;
+  reference_order_no_snapshot: string;
+  direction: InventoryBatchTransactionItem['direction'];
+  item_kind: InventoryBatchTransactionItem['itemKind'];
+  document_source_type: InventoryBatchTransactionItem['sourceType'];
   transaction_group_key: string | null;
   reversal_of_transaction_id: number | null;
   remark: string | null;
@@ -97,10 +97,9 @@ export async function listInventoryBatches(
     );
   if (query.sourceType) {
     const sourceBatchIdsSql = `SELECT d.batch_id ${completedInboundSourceSql}
-      LEFT JOIN production_output_allocation a ON a.id=d.production_output_allocation_id
-      WHERE COALESCE(a.category,o.source_type)=? OR o.source_type=?`;
+      WHERE o.source_type=?`;
     where.push(`ib.id IN (${sourceBatchIdsSql})`);
-    params.push(query.sourceType, query.sourceType);
+    params.push(query.sourceType);
   }
   if (query.keyword) {
     const sourceKeywordBatchIdsSql = `SELECT d.batch_id ${completedInboundSourceSql}
@@ -150,8 +149,16 @@ export async function getInventoryBatch(
   const rows = await loadInventories(db, [id], variants);
   if (!rows[0]) throw new InventoryDomainError('NOT_FOUND', '库存批次不存在');
   const [transactions] = await db.query<TransactionRow[]>(
-    `SELECT id,transaction_type,quantity,unit_snapshot,stock_status,reference_type,reference_detail_id,transaction_group_key,reversal_of_transaction_id,remark,created_at
-     FROM inventory_transaction WHERE batch_id=? ORDER BY created_at DESC,id DESC`,
+    `SELECT tx.id,tx.transaction_type,tx.quantity,tx.unit_snapshot,tx.stock_status,tx.reference_type,
+       tx.reference_detail_id,tx.reference_order_id,tx.reference_order_no_snapshot,
+       CASE tx.reference_type WHEN 'inbound_detail' THEN 'inbound' WHEN 'outbound_detail' THEN 'outbound' END direction,
+       CASE WHEN tx.product_id IS NULL THEN 'material' ELSE 'finished_product' END item_kind,
+       COALESCE(inbound.source_type,outbound.source_type) document_source_type,
+       tx.transaction_group_key,tx.reversal_of_transaction_id,tx.remark,tx.created_at
+     FROM inventory_transaction tx
+     LEFT JOIN inbound_order inbound ON tx.reference_type='inbound_detail' AND inbound.id=tx.reference_order_id
+     LEFT JOIN outbound_order outbound ON tx.reference_type='outbound_detail' AND outbound.id=tx.reference_order_id
+     WHERE tx.batch_id=? ORDER BY tx.created_at DESC,tx.id DESC`,
     [id],
   );
   return {
@@ -164,6 +171,11 @@ export async function getInventoryBatch(
       stockStatus: row.stock_status,
       referenceType: row.reference_type,
       referenceDetailId: String(row.reference_detail_id),
+      referenceOrderId: String(row.reference_order_id),
+      referenceOrderNoSnapshot: row.reference_order_no_snapshot,
+      direction: row.direction,
+      itemKind: row.item_kind,
+      sourceType: row.document_source_type,
       transactionGroupKey: row.transaction_group_key,
       reversalOfInventoryTransactionId: nullableId(row.reversal_of_transaction_id),
       remark: row.remark,
@@ -201,10 +213,8 @@ async function loadInventories(
     [...ids, ...ids],
   );
   const [sources] = await db.query<SourceRow[]>(
-    `SELECT d.batch_id,d.id inbound_detail_id,o.id inbound_id,o.inbound_no,d.supplier_name_snapshot provider,o.inbound_at,d.inbound_number,it.id transaction_id,COALESCE(a.category,o.source_type) source_type,r.id output_revision_id,r.revision_no output_revision_no,d.production_output_allocation_id,o.production_batch_id,o.work_order_id,d.procurement_receipt_line_id,d.procurement_receipt_revision_id,d.procurement_inspection_id,d.procurement_allocation_id
+    `SELECT d.batch_id,d.id inbound_detail_id,o.id inbound_id,o.inbound_no,d.supplier_name_snapshot provider,o.inbound_at,d.inbound_number,it.id transaction_id,o.source_type,d.production_output_id,o.production_batch_id,o.work_order_id,d.procurement_receipt_line_id
      ${completedInboundSourceSql}
-     LEFT JOIN production_output_allocation a ON a.id=d.production_output_allocation_id
-     LEFT JOIN production_output_revision r ON r.id=a.revision_id
      WHERE d.batch_id IN (${placeholders}) ORDER BY d.batch_id,d.id`,
     ids,
   );
@@ -257,15 +267,10 @@ async function loadInventories(
       inboundQuantity: String(source.inbound_number),
       inventoryTransactionId: String(source.transaction_id),
       sourceType: source.source_type,
-      outputRevisionId: nullableId(source.output_revision_id),
-      outputRevisionNo: source.output_revision_no,
-      productionOutputAllocationId: nullableId(source.production_output_allocation_id),
+      productionOutputId: nullableId(source.production_output_id),
       productionBatchId: nullableId(source.production_batch_id),
       workOrderId: nullableId(source.work_order_id),
       procurementReceiptLineId: nullableId(source.procurement_receipt_line_id),
-      procurementReceiptRevisionId: nullableId(source.procurement_receipt_revision_id),
-      procurementInspectionId: nullableId(source.procurement_inspection_id),
-      procurementAllocationId: nullableId(source.procurement_allocation_id),
     })),
   }));
 }

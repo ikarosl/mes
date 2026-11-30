@@ -23,10 +23,15 @@ import { MysqlInventoryStockCommand } from './infrastructure/mysql-inventory-sto
 import { MysqlInventoryInboundCommand } from './infrastructure/mysql-inventory-inbound.command.js';
 import { MysqlInventoryInboundQuery } from './infrastructure/mysql-inventory-inbound.query.js';
 import { MysqlInventoryPurchaseInboundWriter } from './infrastructure/mysql-inventory-purchase-inbound.writer.js';
+import { MysqlInventoryTrackingInboundWriter } from './infrastructure/mysql-inventory-tracking-inbound.writer.js';
 import { MysqlInventoryInboundRepository } from './infrastructure/mysql-inventory-inbound.repository.js';
 import { MysqlInventoryStockCheckRepository } from './infrastructure/mysql-inventory-stock-check.repository.js';
 import { InventoryStockCheckController } from './presentation/http/inventory-stock-check.controller.js';
 import { InboundBatchCandidateController } from './presentation/http/inbound-batch-candidate.controller.js';
+import { StockDocumentQueryService } from './application/stock-document-query.service.js';
+import { StockDocumentQueryPort } from './application/ports/stock-document-query.port.js';
+import { MysqlStockDocumentQuery } from './infrastructure/queries/mysql-stock-document.query.js';
+import { StockDocumentQueryController } from './presentation/http/stock-document-query.controller.js';
 
 @Module({
   imports: [DatabaseModule, ProductModule, IdentityModule, IdempotencyModule],
@@ -36,15 +41,19 @@ import { InboundBatchCandidateController } from './presentation/http/inbound-bat
     OtherStockCandidateController,
     InventoryStockCheckController,
     InboundBatchCandidateController,
+    StockDocumentQueryController,
   ],
   providers: [
     OtherInventoryService,
+    StockDocumentQueryService,
+    { provide: StockDocumentQueryPort, useClass: MysqlStockDocumentQuery },
     { provide: OtherInventoryRepository, useClass: MysqlOtherInventoryRepository },
     {
       provide: InventoryProductionDocumentCommand,
       useClass: MysqlInventoryProductionDocumentCommand,
     },
     MysqlInventoryPurchaseInboundWriter,
+    MysqlInventoryTrackingInboundWriter,
     InventoryStockCheckService,
     { provide: InventoryStockCommand, useClass: MysqlInventoryStockCommand },
     { provide: InventoryInboundCommand, useClass: MysqlInventoryInboundCommand },

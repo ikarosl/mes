@@ -13,9 +13,6 @@ import type {
   ProductionBatchItem,
   ProductionBatchQuery,
   ProductionBatchStartRecord,
-  ProductionBatchStepRecords,
-  ProductionStepCommandResult,
-  UpdateBatchStepExecutionPayload,
   UpdateProductionBatchPayload,
   UpdateWorkOrderPayload,
   WorkOrderDetail,
@@ -114,9 +111,6 @@ export class MysqlProductionRepository extends ProductionRepository {
   getBatch(id: string): Promise<ProductionBatchDetail> {
     return this.batches.get(id);
   }
-  getBatchStepRecords(id: string): Promise<ProductionBatchStepRecords> {
-    return this.batches.getStepRecords(id);
-  }
   getBatchStartRecord(id: string): Promise<ProductionBatchStartRecord | null> {
     return this.batches.getStartRecord(id);
   }
@@ -132,11 +126,9 @@ export class MysqlProductionRepository extends ProductionRepository {
   createBatch(
     workOrderId: string,
     payload: CreateProductionBatchPayload,
-    route: ProcessRouteSnapshot | null,
-    stepOverrides: ResolvedBatchStepOverride[],
     audit: CommandContext,
   ): Promise<ProductionBatchDetail> {
-    return this.batches.create(workOrderId, payload, route, stepOverrides, audit);
+    return this.batches.create(workOrderId, payload, audit);
   }
   withBatchUpdateTransaction<T>(
     batchId: string,
@@ -151,6 +143,15 @@ export class MysqlProductionRepository extends ProductionRepository {
   ): Promise<ProductionBatchDetail> {
     return this.batches.update(id, payload, audit);
   }
+  releaseBatch(
+    id: string,
+    version: number,
+    route: ProcessRouteSnapshot | null,
+    stepOverrides: ResolvedBatchStepOverride[],
+    audit: CommandContext,
+  ): Promise<ProductionBatchDetail> {
+    return this.batches.release(id, version, route, stepOverrides, audit);
+  }
   cancelBatch(
     id: string,
     version: number,
@@ -158,21 +159,5 @@ export class MysqlProductionRepository extends ProductionRepository {
     audit: CommandContext,
   ): Promise<ProductionBatchDetail> {
     return this.batches.cancel(id, version, reason, audit);
-  }
-  updateBatchStepExecution(
-    batchId: string,
-    recordId: string,
-    payload: UpdateBatchStepExecutionPayload,
-    actualSop:
-      { id: string; fileName: string; objectKey: string; versionNo: string } | null | undefined,
-    audit: CommandContext,
-  ): Promise<ProductionStepCommandResult> {
-    return this.batches.updateStepExecution(batchId, recordId, payload, actualSop, audit);
-  }
-  getBatchProductId(batchId: string): Promise<string> {
-    return this.batches.getProductId(batchId);
-  }
-  getWorkOrderProductId(workOrderId: string): Promise<string> {
-    return this.workOrders.getProductId(workOrderId);
   }
 }

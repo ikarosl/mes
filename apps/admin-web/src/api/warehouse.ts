@@ -2,8 +2,6 @@ import type {
   CreateReturnOrderPayload,
   CancelReturnOrderPayload,
   CancelMaterialLossPayload,
-  CancelStockCheckPayload,
-  CreateStockCheckPayload,
   CreateMaterialLossPayload,
   MaterialLossBatchOption,
   MaterialLossCandidateItem,
@@ -14,12 +12,7 @@ import type {
   ReturnOrderBatchOption,
   ReturnOrderCandidateItem,
   ReturnOrderItem,
-  ReturnOrderQuery,
-  SaveStockCheckCountsPayload,
-  StockCheckCandidateItem,
-  StockCheckCandidateQuery,
   StockCheckOrderItem,
-  StockCheckOrderQuery,
 } from '@company/contracts';
 import { IDEMPOTENCY_KEY_HEADER, toRequestError, type RetryRequestConfig } from '@company/request';
 import { httpClient } from './http';
@@ -33,6 +26,12 @@ const request = async <T>(config: RetryRequestConfig) => {
 };
 
 export const warehouseApi = {
+  getStockCheck: (id: string, signal?: AbortSignal) =>
+    request<StockCheckOrderItem>({
+      url: `/warehouse/stock-checks/${id}`,
+      signal,
+      skipErrorHandling: true,
+    }),
   listInboundBatchCandidates: (
     params: {
       itemKind: 'material' | 'finished_product';
@@ -90,15 +89,23 @@ export const warehouseApi = {
       data,
     }),
 
-  listReturnOrders: (params: ReturnOrderQuery) =>
-    request<PageResult<ReturnOrderItem>>({ url: '/warehouse/return-orders', params }),
-  getReturnOrder: (returnId: string) =>
-    request<ReturnOrderItem>({ url: `/warehouse/return-orders/${returnId}` }),
-  listReturnBatchOptions: () =>
-    request<ReturnOrderBatchOption[]>({ url: '/warehouse/return-orders/batch-options' }),
-  listReturnCandidates: (batchId: string) =>
+  getReturnOrder: (returnId: string, signal?: AbortSignal) =>
+    request<ReturnOrderItem>({
+      url: `/warehouse/return-orders/${returnId}`,
+      signal,
+      skipErrorHandling: true,
+    }),
+  listReturnBatchOptions: (signal?: AbortSignal) =>
+    request<ReturnOrderBatchOption[]>({
+      url: '/warehouse/return-orders/batch-options',
+      signal,
+      skipErrorHandling: true,
+    }),
+  listReturnCandidates: (batchId: string, signal?: AbortSignal) =>
     request<ReturnOrderCandidateItem[]>({
       url: `/warehouse/return-orders/batches/${batchId}/candidates`,
+      signal,
+      skipErrorHandling: true,
     }),
   createReturnOrder: (data: CreateReturnOrderPayload) =>
     request<ReturnOrderItem>({ url: '/warehouse/return-orders', method: 'POST', data }),
@@ -111,36 +118,6 @@ export const warehouseApi = {
   cancelReturnOrder: (returnId: string, data: CancelReturnOrderPayload) =>
     request<ReturnOrderItem>({
       url: `/warehouse/return-orders/${returnId}/actions/cancel`,
-      method: 'POST',
-      data,
-    }),
-
-  listStockChecks: (params: StockCheckOrderQuery) =>
-    request<PageResult<StockCheckOrderItem>>({ url: '/warehouse/stock-checks', params }),
-  getStockCheck: (stockCheckId: string) =>
-    request<StockCheckOrderItem>({ url: `/warehouse/stock-checks/${stockCheckId}` }),
-  listStockCheckCandidates: (params: StockCheckCandidateQuery) =>
-    request<PageResult<StockCheckCandidateItem>>({
-      url: '/warehouse/stock-checks/candidates',
-      params,
-    }),
-  createStockCheck: (data: CreateStockCheckPayload) =>
-    request<StockCheckOrderItem>({ url: '/warehouse/stock-checks', method: 'POST', data }),
-  saveStockCheckCounts: (stockCheckId: string, data: SaveStockCheckCountsPayload) =>
-    request<StockCheckOrderItem>({
-      url: `/warehouse/stock-checks/${stockCheckId}`,
-      method: 'PATCH',
-      data,
-    }),
-  completeStockCheck: (stockCheckId: string, version: number) =>
-    request<StockCheckOrderItem>({
-      url: `/warehouse/stock-checks/${stockCheckId}/actions/complete`,
-      method: 'POST',
-      data: { version },
-    }),
-  cancelStockCheck: (stockCheckId: string, data: CancelStockCheckPayload) =>
-    request<StockCheckOrderItem>({
-      url: `/warehouse/stock-checks/${stockCheckId}/actions/cancel`,
       method: 'POST',
       data,
     }),

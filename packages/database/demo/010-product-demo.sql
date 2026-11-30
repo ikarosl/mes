@@ -15,8 +15,12 @@ SET @material_category_id = (SELECT id FROM item_categories WHERE category_code 
 SET @product_category_id = (SELECT id FROM item_categories WHERE category_code = 'product-microstrip-001');
 
 -- Names are search/display values and intentionally repeat across different codes.
-INSERT INTO products (item_code, product_name, category_id, unit, acquire_method, spec_values, status, created_by, updated_by)
-SELECT sample.item_code, '微带20-30', @product_category_id, 'pcs', 'self_made', JSON_OBJECT('columns', JSON_ARRAY(), 'rows', JSON_ARRAY()), 1, @demo_actor_id, @demo_actor_id
+INSERT INTO products (
+  item_code, product_name, category_id, unit, acquire_method, spec_values,
+  specification_file_ids, status, created_by, updated_by
+)
+SELECT sample.item_code, '微带20-30', @product_category_id, 'pcs', 'self_made',
+  JSON_OBJECT('columns', JSON_ARRAY(), 'rows', JSON_ARRAY()), JSON_ARRAY(), 1, @demo_actor_id, @demo_actor_id
 FROM (
   SELECT 'p-micro-20-30' item_code UNION ALL
   SELECT 'p-micro-20-30-02' UNION ALL SELECT 'p-micro-20-30-03'
@@ -28,9 +32,11 @@ SELECT sample.material_code, '微带', @material_category_id, 'pcs', 'purchased'
 FROM (SELECT 'm1.077.012' material_code UNION ALL SELECT 'm1.077.013') sample
 WHERE NOT EXISTS (SELECT 1 FROM materials m WHERE m.material_code = sample.material_code);
 
-INSERT INTO material_variants (material_id, major_version, minor_version, variant_code, status, created_by, updated_by)
+INSERT INTO material_variants (
+  material_id, major_version, minor_version, variant_code, specification_file_ids, status, created_by, updated_by
+)
 SELECT m.id, sample.major_version, sample.minor_version,
-  CONCAT(m.material_code, '-', sample.major_version, '-', sample.minor_version), 1, @demo_actor_id, @demo_actor_id
+  CONCAT(m.material_code, '-', sample.major_version, '-', sample.minor_version), JSON_ARRAY(), 1, @demo_actor_id, @demo_actor_id
 FROM (
   SELECT 'm1.077.012' material_code, 'v1' major_version, 'A' minor_version UNION ALL
   SELECT 'm1.077.012', 'v1', 'B' UNION ALL
@@ -76,7 +82,7 @@ WHERE p.bom_status='draft' AND p.bom_locked_at IS NULL AND p.is_deleted=0 AND NO
 
 INSERT INTO process_steps (step_code, step_name, status, created_by, updated_by)
 SELECT sample.step_code, sample.step_name, 1, @demo_actor_id, @demo_actor_id
-FROM (SELECT 'gx-001' step_code, '装配' step_name UNION ALL SELECT 'gx-002', '粘接') sample
+FROM (SELECT 'gx-001' step_code, '装配' step_name UNION ALL SELECT 'gx-002', '粘接' UNION ALL SELECT 'gx-003', '终检') sample
 WHERE NOT EXISTS (SELECT 1 FROM process_steps ps WHERE ps.step_code = sample.step_code);
 
 -- Routes have no applicable-product field or BOM relationship.
@@ -87,18 +93,17 @@ SET @route_id = (SELECT id FROM process_routes WHERE route_code = 'r-001' AND ve
 
 INSERT INTO process_route_steps (
   route_id, process_step_id, step_order, step_code_snapshot, step_name_snapshot,
-  default_owner_id, need_inspection, status, created_by, updated_by
+  status, created_by, updated_by
 )
 SELECT @route_id, ps.id, sample.step_order, ps.step_code, ps.step_name,
-  u.id, 0, 1, @demo_actor_id, @demo_actor_id
+  1, @demo_actor_id, @demo_actor_id
 FROM (
-  SELECT 'gx-001' step_code, 1 step_order, 'operator-002' username UNION ALL
-  SELECT 'gx-002', 2, 'operator-001'
+  SELECT 'gx-001' step_code, 1 step_order UNION ALL
+  SELECT 'gx-002', 2 UNION ALL SELECT 'gx-003', 3
 ) sample JOIN process_steps ps ON ps.step_code = sample.step_code
-JOIN users u ON u.username = sample.username
 WHERE EXISTS (SELECT 1 FROM process_routes WHERE id = @route_id AND status = 'draft')
   AND NOT EXISTS (SELECT 1 FROM process_route_steps rs WHERE rs.route_id = @route_id AND rs.step_order = sample.step_order);
 
 UPDATE process_routes SET status = 'enabled', updated_by = @demo_actor_id
 WHERE id = @route_id AND status = 'draft'
-  AND (SELECT COUNT(*) FROM process_route_steps WHERE route_id = @route_id AND status = 1 AND is_deleted = 0) = 2;
+  AND (SELECT COUNT(*) FROM process_route_steps WHERE route_id = @route_id AND status = 1 AND is_deleted = 0) = 3;

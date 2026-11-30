@@ -1,4 +1,3 @@
-import { workOrderAssignedQuantitySql } from './mysql-work-order-allocation.sql.js';
 import type {
   WorkOrderReleaseContext,
   WorkOrderUpdateContext,
@@ -9,6 +8,7 @@ import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql
 import type {
   CreateWorkOrderPayload,
   PageResult,
+  ProductionBatchItem,
   UpdateWorkOrderPayload,
   WorkOrderDetail,
   WorkOrderItem,
@@ -46,19 +46,8 @@ import {
 type WorkOrderBatchSummaryRow = RowDataPacket & {
   id: number;
   batch_no: string;
-  status:
-    | 'pending'
-    | 'material_pending'
-    | 'material_assigned'
-    | 'material_outbound'
-    | 'doing'
-    | 'completed'
-    | 'cancelled'
-    | 'material_partially_outbound'
-    | 'terminated'
-    | 'closing';
+  status: ProductionBatchItem['status'];
   planned_quantity: string;
-  current_revision_id: number | null;
   approved_available_quantity: string | null;
 };
 
@@ -108,10 +97,8 @@ export class MysqlWorkOrderRepository {
   }
 
   async listWorkOrderOptions(): Promise<WorkOrderOption[]> {
-    const remaining = `(wo.planned_quantity - ${workOrderAssignedQuantitySql('wo.id')})`;
-    const conditions = [`wo.status IN ('released','doing')`, `${remaining} > 0`];
     const [rows] = await this.pool.query<WorkOrderRow[]>(
-      `${WORK_ORDER_SELECT} WHERE ${conditions.join(' AND ')}
+      `${WORK_ORDER_SELECT} WHERE wo.status IN ('released','doing')
          ORDER BY wo.work_order_no ASC,wo.id ASC`,
     );
     return rows.map((row) => ({
@@ -123,7 +110,6 @@ export class MysqlWorkOrderRepository {
       productName: row.product_name_snapshot,
       plannedQuantity: String(row.planned_quantity),
       assignedQuantity: String(row.assigned_quantity),
-      terminatedPlannedQuantity: String(row.terminated_planned_quantity),
       finalOutput: mapWorkOrderFinalOutput(row),
       remainingQuantity: String(Number(row.planned_quantity) - Number(row.assigned_quantity)),
       planStartDate: toDateOnlyString(row.plan_start_date),
@@ -133,15 +119,6 @@ export class MysqlWorkOrderRepository {
 
   async get(id: string): Promise<WorkOrderDetail> {
     return this.getDetail(this.pool, id);
-  }
-
-  async getProductId(id: string): Promise<string> {
-    const [[row]] = await this.pool.query<(RowDataPacket & { product_id: number })[]>(
-      'SELECT product_id FROM work_orders WHERE id=?',
-      [id],
-    );
-    if (!row) throw new ProductionDomainError('NOT_FOUND', '生产工单不存在');
-    return String(row.product_id);
   }
 
   async create(
@@ -370,18 +347,12 @@ export class MysqlWorkOrderRepository {
         );
       const batches = await this.lockBatchSummaries(connection, id);
       const activeBatches = batches.filter((batch) => batch.status !== 'cancelled');
-      const unfinishedBatches = activeBatches.filter(
-        (batch) => batch.status !== 'completed' || batch.current_revision_id === null,
-      );
+      const unfinishedBatches = activeBatches.filter((batch) => batch.status !== 'completed');
       const approvedPlannedQuantity = sumApprovedPlannedQuantity(activeBatches);
-      if (
-        activeBatches.length === 0 ||
-        unfinishedBatches.length > 0 ||
-        integerQuantity(approvedPlannedQuantity) !== integerQuantity(before.planned_quantity)
-      ) {
+      if (activeBatches.length === 0 || unfinishedBatches.length > 0) {
         throw new ProductionDomainError(
           'WORK_ORDER_COMPLETION_NOT_ALLOWED',
-          '工单尚未达到审定计划内产出足量条件，请核对任务结案清单',
+          '工单须有已结束任务，且所有未取消任务均已结束后才能完工',
           workOrderBatchDetails(
             before.planned_quantity,
             approvedPlannedQuantity,
@@ -428,11 +399,7 @@ export class MysqlWorkOrderRepository {
         );
       const batches = await this.lockBatchSummaries(connection, id);
       const activeBatches = batches.filter((batch) => batch.status !== 'cancelled');
-      const unfinishedBatches = activeBatches.filter(
-        (batch) =>
-          (batch.status !== 'completed' && batch.status !== 'terminated') ||
-          batch.current_revision_id === null,
-      );
+      const unfinishedBatches = activeBatches.filter((batch) => batch.status !== 'completed');
       const approvedPlannedQuantity = sumApprovedPlannedQuantity(activeBatches);
       const isEarlyClose = before.status === 'released' || before.status === 'doing';
       if (isEarlyClose && unfinishedBatches.length > 0)
@@ -450,8 +417,7 @@ export class MysqlWorkOrderRepository {
       if (
         isEarlyClose &&
         activeBatches.length > 0 &&
-        !activeBatches.some((batch) => batch.status === 'terminated') &&
-        integerQuantity(approvedPlannedQuantity) === integerQuantity(before.planned_quantity)
+        integerQuantity(approvedPlannedQuantity) >= integerQuantity(before.planned_quantity)
       )
         throw new ProductionDomainError(
           'WORK_ORDER_CLOSE_NOT_ALLOWED',
@@ -459,8 +425,6 @@ export class MysqlWorkOrderRepository {
         );
       let closeType: WorkOrderDetail['closeType'];
       if (before.status === 'completed') closeType = 'completed_archive';
-      else if (activeBatches.some((batch) => batch.status === 'terminated'))
-        closeType = 'production_terminated';
       else if (activeBatches.length === 0) closeType = 'unproduced';
       else closeType = 'underproduced';
       const [result] = await connection.execute<ResultSetHeader>(
@@ -493,14 +457,8 @@ export class MysqlWorkOrderRepository {
   ): Promise<WorkOrderBatchSummaryRow[]> {
     const [rows] = await connection.query<WorkOrderBatchSummaryRow[]>(
       `SELECT b.id,b.batch_no,b.status,b.planned_quantity,
-        c.current_revision_id,(round.baseline_planned_received+COALESCE((SELECT a.quantity FROM production_output_allocation a WHERE a.revision_id=r.id AND a.category='self_made'),0)) approved_available_quantity
-       FROM production_batches b
-       LEFT JOIN production_batch_closeout c ON c.production_batch_id=b.id
-       LEFT JOIN production_output_revision r ON r.id=c.current_revision_id AND r.closeout_id=c.id
-       LEFT JOIN production_output_round round ON round.id=r.round_id
-       WHERE b.work_order_id=?
-       ORDER BY b.id
-       FOR UPDATE`,
+        CAST(COALESCE((SELECT SUM(o.quantity) FROM production_tracking_output o WHERE o.production_batch_id=b.id AND NOT EXISTS(SELECT 1 FROM production_tracking_output_cancellation x WHERE x.production_output_id=o.id)),0) AS CHAR) approved_available_quantity
+       FROM production_batches b WHERE b.work_order_id=? ORDER BY b.id FOR UPDATE`,
       [workOrderId],
     );
     return rows;
@@ -571,7 +529,5 @@ const workOrderBatchDetails = (
     plannedQuantity: String(batch.planned_quantity),
     approvedAvailableQuantity:
       batch.approved_available_quantity === null ? null : String(batch.approved_available_quantity),
-    currentOutputRevisionId:
-      batch.current_revision_id === null ? null : String(batch.current_revision_id),
   })),
 });

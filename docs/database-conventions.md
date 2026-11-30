@@ -28,13 +28,14 @@
 - 库存流水等不可变事实使用：`created_by`、`created_at`；错误通过反向冲销流水修正，不更新、不删除。
 - 纯关联表使用复合主键并至少保留 `created_at`；当前 RBAC 关联表的操作者通过 `operation_logs` 追溯。
 - 所有冗余 ID 必须由组合外键或事务校验保证一致，不能成为第二事实来源。
-- MES 主数据编码和配置自然键永久不复用，唯一约束不包含布尔 `is_deleted`；软删除后需要再次使用时恢复原记录，不创建相同编码或自然键的新记录。
+- MES 主数据编码和配置自然键永久不复用，物料和成品分类改码的例外见 [Product 分类表](../apps/api/src/modules/product/docs/database.md#1-item_categories)。唯一约束不包含布尔 `is_deleted`。软删除后需要再次使用相同编码或自然键时，恢复原记录。
 
 ## 基础物料名称与历史身份
 
 本节是物料名称展示、搜索和快照策略的主要维护位置；各模块表设计及查询文档引用本节，跨模块访问授权仍遵守[架构登记规则](architecture.md#展示查询的跨模块读取)。
 
 - 基础物料名称仅是当前展示属性：按稳定物料ID读取 `materials.material_name`，展示、名称搜索和排序使用同一来源；历史展示不因物料停用或软删除而丢失。
+- 已登记的进料检验报告保存生成时的材料名称、规格型号、供应商及采购单号作为报告内容快照，保证之后打印同一报告内容稳定；快照不作为物料身份、搜索或新增业务资格。报告结构由 [Quality](../apps/api/src/modules/quality/docs/database.md) 唯一维护，普通采购／库存列表仍读取当前物料名称。
 - 任务需求基础 `production_material_requirement_basis`、正式需求 `production_item_demand`、库存批次 `item_batch` 和入库明细 `inbound_detail` 不持久化物料名称快照，也不从旧业务快照恢复历史名称。
 - 当前批准 Production、Procurement 与 Inventory 的 `infrastructure/queries/` 只读使用 `materials.id/material_name`；库存和生产来源展示字段以 `scripts/api-data-ownership.mjs` 的逐字段登记为准。SQL可在本模块查询中组合复用，但不得将展示名称作为物料身份、精确版本替代条件或写入资格，业务校验仍通过所属模块公开能力。
 - 物料编码、单位、精确版本与业务数量继续按各所有者规则固化；工单成品名称、工序／SOP快照不属于本节物料名称策略，审计前后值和HTTP幂等结果重放也保持各自语义；重放保留原结果，更名后需要当前名称时重新读取查询接口，不改写旧审计或重放响应。
@@ -56,7 +57,7 @@
 - 不为低选择性的状态列单独滥建索引；只按照查询入口建立组合索引，例如 `(status, created_at)`、`(production_batch_id, status)`。
 - 单据编号和幂等键必须唯一；所有确认类动作必须在同一事务内写业务明细、库存流水和操作日志。
 
-内部业务编号遵守[统一编号规则](../apps/api/docs/business-numbering.md)，各类型按数据库北京自然日分配；编号不替代稳定业务 ID。具体时刻输入必须包含时区，输出为 +08:00；前后端纯转换复用 [utils](../packages/utils/README.md)。计划日等纯日期保持 YYYY-MM-DD，不按瞬时值偏移；审计和幂等快照形成前完成对应转换。浏览器和服务进程的本地时区不决定业务时间含义，TTL、耗时继续按时间戳计算。
+内部业务编号遵守[统一编号规则](../apps/api/docs/business-numbering.md)，平台日编号按数据库北京自然日分配，明确登记的任务内追踪卡编号按所属聚合计数；编号不替代稳定业务 ID。具体时刻输入必须包含时区，输出为 +08:00；前后端纯转换复用 [utils](../packages/utils/README.md)。计划日等纯日期保持 YYYY-MM-DD，不按瞬时值偏移；审计和幂等快照形成前完成对应转换。浏览器和服务进程的本地时区不决定业务时间含义，TTL、耗时继续按时间戳计算。
 
 ### 统一库存代码字典
 

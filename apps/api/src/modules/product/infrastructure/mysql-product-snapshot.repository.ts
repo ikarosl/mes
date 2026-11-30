@@ -1,14 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { withTransaction } from '@company/database';
-import type { CommandContext } from '../../../common/audit/audit.types.js';
 import { DATABASE_POOL } from '../../../infrastructure/database/database.module.js';
+import { AttachmentService } from '../../attachment/public.js';
 import { ProductDomainError } from '../domain/product.errors.js';
 import type {
   ProcessRouteSnapshot,
+  ProcessRouteDisplayReference,
   ProductBomSnapshot,
   ProductionProductSnapshot,
-  EnabledSopFileSnapshot,
   InventoryItemDisplayReference,
   InventoryItemReference,
 } from '../application/product-snapshot.query.js';
@@ -42,21 +42,45 @@ type RouteStepRow = RowDataPacket & {
   step_code_snapshot: string;
   step_name_snapshot: string;
   description_snapshot: string | null;
-  default_owner_id: number | null;
   sop_file_id: number | null;
   sop_file_name_snapshot: string | null;
   sop_object_key_snapshot: string | null;
   sop_version_no_snapshot: string | null;
-  sop_status: number | null;
-  sop_is_deleted: number | null;
-  need_inspection: number;
 };
 
 @Injectable()
 export class MysqlProductSnapshotRepository
   implements ProductSnapshotRepository, ProductProductionDefinitionRepository
 {
-  constructor(@Inject(DATABASE_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(DATABASE_POOL) private readonly pool: Pool,
+    private readonly attachments: AttachmentService,
+  ) {}
+
+  async getHistoricalRouteStepProcessId(routeStepId: string): Promise<string | null> {
+    return withTransaction(this.pool, async (db) => {
+      const [[row]] = await db.query<(RowDataPacket & { processStepId: string })[]>(
+        'SELECT CAST(process_step_id AS CHAR) processStepId FROM process_route_steps WHERE id=?',
+        [routeStepId],
+      );
+      return row?.processStepId ?? null;
+    });
+  }
+
+  async listProcessRouteDisplayReferencesByIds(
+    routeIds: string[],
+  ): Promise<ProcessRouteDisplayReference[]> {
+    if (routeIds.length === 0) return [];
+    const [rows] = await this.pool.query<RouteRow[]>(
+      `SELECT id,route_code,version_no FROM process_routes WHERE id IN (${routeIds.map(() => '?').join(',')})`,
+      routeIds,
+    );
+    return rows.map((row) => ({
+      id: String(row.id),
+      routeCode: row.route_code,
+      versionNo: row.version_no,
+    }));
+  }
 
   async listInventoryItemReferencesByIds(itemIds: string[]): Promise<InventoryItemReference[]> {
     if (itemIds.length === 0) return [];
@@ -101,10 +125,20 @@ export class MysqlProductSnapshotRepository
     );
   }
 
+  async requireRouteForProductionDraft(routeId: string): Promise<{ id: string }> {
+    return withTransaction(this.pool, async (connection) => {
+      const [[route]] = await connection.query<(RowDataPacket & { id: number })[]>(
+        "SELECT id FROM process_routes WHERE id=? AND status='enabled' AND is_deleted=0 FOR SHARE",
+        [routeId],
+      );
+      if (!route) throw new ProductDomainError('NOT_FOUND', '已启用的生产工艺路线不存在');
+      return { id: String(route.id) };
+    });
+  }
+
   async requireApprovedBomForProductionTask(
     productId: string,
     requestedRouteId: string | null,
-    _audit: CommandContext,
   ): Promise<ProcessRouteSnapshot> {
     if (!requestedRouteId) {
       throw new ProductDomainError('INVALID_ROUTE', '请先选择工艺路线');
@@ -135,7 +169,10 @@ export class MysqlProductSnapshotRepository
         [productId],
       );
       if (bomLines.length === 0) {
-        throw new ProductDomainError('INVALID_MATERIAL', '产品未配置启用的 BOM，不能创建生产任务');
+        throw new ProductDomainError(
+          'INVALID_MATERIAL',
+          '产品 BOM 未配置或未生效，请到产品资料中检查或通知研发人员进行配置。',
+        );
       }
       if (
         bomLines.some(
@@ -150,11 +187,11 @@ export class MysqlProductSnapshotRepository
       ) {
         throw new ProductDomainError(
           'INVALID_MATERIAL',
-          'BOM 包含不可用物料或用量单位与物料基础单位不一致，不能创建生产任务',
+          'BOM 包含不可用物料或用量单位与物料基础单位不一致，不能下达生产任务',
         );
       }
 
-      return this.routeSnapshot(connection, requestedRouteId, true);
+      return this.routeSnapshot(connection, requestedRouteId);
     });
   }
 
@@ -164,7 +201,10 @@ export class MysqlProductSnapshotRepository
       await this.requireApprovedBom(connection, productId);
       const snapshot = await this.getBomSnapshot(productId);
       if (snapshot.lines.length === 0)
-        throw new ProductDomainError('INVALID_MATERIAL', '产品未配置启用的 BOM');
+        throw new ProductDomainError(
+          'INVALID_MATERIAL',
+          '产品 BOM 未配置或未生效，请到产品资料中检查或通知研发人员进行配置。',
+        );
       return snapshot;
     });
   }
@@ -174,26 +214,22 @@ export class MysqlProductSnapshotRepository
       (RowDataPacket & {
         bom_status: string;
         bom_locked_at: Date | null;
-        bom_approval_instance_id: string | null;
+        bom_locked_by: string | null;
       })[]
     >(
-      'SELECT bom_status,bom_locked_at,bom_approval_instance_id FROM products WHERE id=? AND is_deleted=0 FOR UPDATE',
+      'SELECT bom_status,bom_locked_at,bom_locked_by FROM products WHERE id=? AND is_deleted=0 FOR UPDATE',
       [productId],
     );
     if (!lockFact) throw new ProductDomainError('NOT_FOUND', '已启用的生产产品不存在');
-    if (
-      lockFact.bom_status !== 'approved' ||
-      !lockFact.bom_locked_at ||
-      !lockFact.bom_approval_instance_id
-    ) {
+    if (lockFact.bom_status !== 'approved' || !lockFact.bom_locked_at || !lockFact.bom_locked_by) {
       throw new ProductDomainError(
         'INVALID_MATERIAL',
-        'BOM 尚未审批通过，不能配置用料或创建生产任务',
+        '产品 BOM 未配置或未生效，请到产品资料中检查或通知研发人员进行配置。',
       );
     }
   }
 
-  async getBomSnapshot(productId: string): Promise<ProductBomSnapshot> {
+  private async getBomSnapshot(productId: string): Promise<ProductBomSnapshot> {
     return withTransaction(this.pool, async (connection) => {
       const product = await this.productionProduct(connection, productId);
       const [rows] = await connection.query<BomRow[]>(
@@ -235,61 +271,30 @@ export class MysqlProductSnapshotRepository
     });
   }
 
-  async getRouteSnapshot(routeId: string): Promise<ProcessRouteSnapshot> {
-    return withTransaction(this.pool, async (connection) =>
-      this.routeSnapshot(connection, routeId),
-    );
-  }
-
-  async getEnabledSopFileSnapshot(fileId: string): Promise<EnabledSopFileSnapshot> {
-    return withTransaction(this.pool, async (connection) => {
-      const [[file]] = await connection.query<
-        (RowDataPacket & {
-          id: number;
-          file_name: string;
-          object_key: string;
-          version_no: string;
-        })[]
-      >(
-        `SELECT id,file_name,object_key,version_no FROM technical_files
-         WHERE id=? AND file_type='sop' AND status=1 AND is_deleted=0 FOR UPDATE`,
-        [fileId],
-      );
-      if (!file) throw new ProductDomainError('NOT_FOUND', 'SOP 文件不存在或不可用');
-      return {
-        id: String(file.id),
-        fileName: file.file_name,
-        objectKey: file.object_key,
-        versionNo: file.version_no,
-      };
-    });
-  }
-
-  private async routeSnapshot(
-    db: Db,
-    routeId: string,
-    lock = false,
-  ): Promise<ProcessRouteSnapshot> {
+  private async routeSnapshot(db: Db, routeId: string): Promise<ProcessRouteSnapshot> {
     const [[route]] = await db.query<RouteRow[]>(
       `SELECT r.id,r.route_code,r.route_name,r.version_no
          FROM process_routes r
-        WHERE r.id=? AND r.status='enabled' AND r.is_deleted=0${lock ? ' FOR UPDATE' : ''}`,
+        WHERE r.id=? AND r.status='enabled' AND r.is_deleted=0 FOR UPDATE`,
       [routeId],
     );
     if (!route) throw new ProductDomainError('NOT_FOUND', '已启用的生产工艺路线不存在');
     const [steps] = await db.query<RouteStepRow[]>(
       `SELECT rs.id route_step_id,rs.step_order,rs.process_step_id,rs.step_code_snapshot,rs.step_name_snapshot,
-                rs.description_snapshot,rs.default_owner_id,rs.sop_file_id,rs.sop_file_name_snapshot,
-                rs.sop_object_key_snapshot,rs.sop_version_no_snapshot,tf.status sop_status,
-                tf.is_deleted sop_is_deleted,rs.need_inspection
+                rs.description_snapshot,rs.sop_file_id,rs.sop_file_name_snapshot,
+                rs.sop_object_key_snapshot,rs.sop_version_no_snapshot
          FROM process_route_steps rs
-         LEFT JOIN technical_files tf ON tf.id=rs.sop_file_id AND tf.file_type='sop'
         WHERE rs.route_id=? AND rs.status=1 AND rs.is_deleted=0
-        ORDER BY rs.step_order${lock ? ' FOR UPDATE' : ''}`,
+        ORDER BY rs.step_order FOR UPDATE`,
       [routeId],
     );
     if (steps.length === 0)
       throw new ProductDomainError('ROUTE_STEPS_REQUIRED', '已启用的工艺路线没有可用工序');
+    const sopFiles = await this.attachments.requireAvailable(
+      steps.flatMap((step) => (step.sop_file_id === null ? [] : [String(step.sop_file_id)])),
+      'sop',
+    );
+    const sopFilesById = new Map(sopFiles.map((file) => [file.id, file]));
     if (
       steps.some(
         (step) =>
@@ -297,8 +302,9 @@ export class MysqlProductSnapshotRepository
           (!step.sop_file_name_snapshot ||
             !step.sop_object_key_snapshot ||
             !step.sop_version_no_snapshot ||
-            step.sop_status !== 1 ||
-            step.sop_is_deleted !== 0),
+            sopFilesById.get(String(step.sop_file_id))?.objectKey !==
+              step.sop_object_key_snapshot ||
+            sopFilesById.get(String(step.sop_file_id))?.versionNo !== step.sop_version_no_snapshot),
       )
     ) {
       throw new ProductDomainError('NOT_FOUND', '工艺路线包含不可用的 SOP 快照');
@@ -315,7 +321,6 @@ export class MysqlProductSnapshotRepository
         stepCode: step.step_code_snapshot,
         stepName: step.step_name_snapshot,
         description: step.description_snapshot,
-        defaultOwnerId: step.default_owner_id === null ? null : String(step.default_owner_id),
         sop:
           step.sop_file_id === null
             ? null
@@ -325,7 +330,6 @@ export class MysqlProductSnapshotRepository
                 objectKey: step.sop_object_key_snapshot!,
                 versionNo: step.sop_version_no_snapshot!,
               },
-        needInspection: Boolean(step.need_inspection),
       })),
     };
   }

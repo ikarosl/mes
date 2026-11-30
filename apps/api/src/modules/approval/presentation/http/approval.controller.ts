@@ -19,12 +19,14 @@ import {
   ApprovalSceneCodeParamDto,
   PublishApprovalFlowDto,
   SaveApprovalFlowDraftDto,
+  SetApprovalFlowEnabledDto,
   SubmitBomApprovalDto,
   toComment,
   toDecision,
   toFlowDraft,
   toInstanceQuery,
   toPublishCommand,
+  toSetFlowEnabledCommand,
 } from './dto/approval.dto.js';
 
 const INSTANCE_ACCESS = [
@@ -33,8 +35,6 @@ const INSTANCE_ACCESS = [
   PERMISSIONS.approval.configure,
   PERMISSIONS.product.products.manageBom,
   PERMISSIONS.production.materials.correctDemand,
-  PERMISSIONS.production.tasks.terminate,
-  PERMISSIONS.production.tasks.manageOutput,
 ] as const;
 const canManage = (user: UserProfile) =>
   permissionMatches(user.permissions, PERMISSIONS.approval.configure);
@@ -89,6 +89,17 @@ export class ApprovalController {
     @CurrentCommandContext() audit: CommandContext,
   ) {
     return this.service.publishFlow(sceneCode, toPublishCommand(body), audit);
+  }
+
+  @Put('scenes/:sceneCode/flow/enabled')
+  @RequirePermission(PERMISSIONS.approval.configure)
+  @AuditInApplication()
+  setEnabled(
+    @Param() { sceneCode }: ApprovalSceneCodeParamDto,
+    @Body() body: SetApprovalFlowEnabledDto,
+    @CurrentCommandContext() audit: CommandContext,
+  ) {
+    return this.service.setFlowEnabled(sceneCode, toSetFlowEnabledCommand(body), audit);
   }
 
   @Get('instances')

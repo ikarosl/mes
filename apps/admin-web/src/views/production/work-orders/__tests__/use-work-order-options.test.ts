@@ -20,17 +20,11 @@ const order = (id: string): WorkOrderOption => ({
   productName: '环形器',
   plannedQuantity: '50.0000',
   assignedQuantity: '0',
-  terminatedPlannedQuantity: '0',
   finalOutput: {
     availableQuantity: '0',
-    extraQuantity: '0',
-    scrapQuantity: '0',
-    totalQuantity: '0',
     plannedShortfallQuantity: '50.0000',
     finalizedBatchCount: 0,
-    closingBatchCount: 0,
-    pendingAvailableQuantity: '0',
-    pendingExtraQuantity: '0',
+    confirmedOutputCount: 0,
   },
   remainingQuantity: '50.0000',
   planStartDate: '2026-08-01',
@@ -108,22 +102,16 @@ describe('useWorkOrderOptions', () => {
         productName: '环形器',
         plannedQuantity: '100.0000',
         assignedQuantity: '0',
-        terminatedPlannedQuantity: '0',
         finalOutput: {
           availableQuantity: '0',
-          extraQuantity: '0',
-          scrapQuantity: '0',
-          totalQuantity: '0',
           plannedShortfallQuantity: '100.0000',
           finalizedBatchCount: 0,
-          closingBatchCount: 0,
-          pendingAvailableQuantity: '0',
-          pendingExtraQuantity: '0',
+          confirmedOutputCount: 0,
         },
         remainingQuantity: '100.0000',
         planStartDate: null,
         planEndDate: null,
       }),
-    ).toBe('WO-001 / P-001 / 环形器 / 可分配 100');
+    ).toBe('WO-001 / P-001 / 环形器 / 计划内剩余 100');
   });
 });

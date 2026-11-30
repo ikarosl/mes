@@ -1,3 +1,4 @@
+import { sameStringSet } from '@company/utils';
 import {
   BadRequestException,
   Body,
@@ -303,7 +304,7 @@ export class ProductController {
     @CurrentUser() user: UserProfile,
   ) {
     if (
-      body.specificationFileId !== body.expectedSpecificationFileId &&
+      !sameStringSet(body.specificationFileIds, body.expectedSpecificationFileIds) &&
       !permissionMatches(user.permissions, PERMISSIONS.product.files.attach)
     ) {
       throw new ForbiddenException('没有绑定技术文件的权限');
@@ -466,12 +467,6 @@ export class ProductController {
     @CurrentCommandContext() audit: CommandContext,
   ) {
     return this.service.replaceRouteSteps(id, body.items, audit);
-  }
-  @Get('users/options')
-  // 跨页面选项授权：工艺路线页（默认负责人）、生产任务页（负责人下拉）任一视图权限即可读取
-  @RequirePermission([PERMISSIONS.product.routes.view, PERMISSIONS.production.tasks.view])
-  userOptions() {
-    return this.service.listUserOptions();
   }
 }
 

@@ -1,4 +1,3 @@
-import type { UserCandidateSceneCode } from '@company/constants';
 import type { PageQuery, PermissionType, OperationResult } from './common.js';
 
 export interface SystemUserListItem {
@@ -169,7 +168,7 @@ export interface UserOption {
   displayName: string;
 }
 
-export type { UserCandidateSceneCode };
+export type UserCandidateSceneCode = 'production.work_order_owner' | 'production.task_owner';
 
 export interface UserCandidateConfigItem {
   sceneCode: UserCandidateSceneCode;
@@ -191,6 +190,7 @@ export interface UpdateUserCandidateConfigRequest {
 export const OPERATION_LOG_MODULE_OPTIONS = [
   { label: '认证登录', value: 'auth' },
   { label: '系统管理', value: 'system' },
+  { label: '附件管理', value: 'attachment' },
   { label: '产品资料', value: 'product' },
   { label: '生产管理', value: 'production' },
   { label: '审批管理', value: 'approval' },

@@ -1,59 +1,78 @@
+import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
+  IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   Matches,
-  Max,
   MaxLength,
   Min,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
-import { PRODUCTION_OUTPUT_QUANTITY_MAX } from '@company/constants';
+import { PRODUCTION_OUTPUT_STATUSES } from '@company/constants';
 import type {
-  ReviewProductionOutputMaterialPayload,
-  SaveProductionOutputPayload,
-  SubmitProductionOutputPayload,
-  BeginProductionOutputCorrectionPayload,
-  BeginProductionOutputReinspectionPayload,
+  CreateProductionOutputInboundPayload,
+  ProductionOutputQuery,
+  RevokeProductionOutputPayload,
 } from '@company/contracts';
-import { VersionedCommandDto } from '../../../../../presentation/http/dto/versioned-command.dto.js';
-export class SaveProductionOutputDto
-  extends VersionedCommandDto
-  implements SaveProductionOutputPayload
-{
-  @IsInt() @Min(0) @Max(PRODUCTION_OUTPUT_QUANTITY_MAX) availableQuantity!: number;
-  @IsInt() @Min(0) @Max(PRODUCTION_OUTPUT_QUANTITY_MAX) extraQuantity!: number;
-  @IsInt() @Min(0) @Max(PRODUCTION_OUTPUT_QUANTITY_MAX) additionalScrapQuantity!: number;
-  @IsString() @IsNotEmpty() @MaxLength(5000) reason!: string;
-  @IsString() @IsNotEmpty() @MaxLength(5000) materialReviewNote!: string;
-  @IsOptional() @IsString() @Matches(/^[1-9]\d{0,19}$/) inspectionRecordId: string | null = null;
-}
-export class SubmitProductionOutputDto
-  extends VersionedCommandDto
-  implements SubmitProductionOutputPayload
-{
-  @IsString() @Matches(/^[a-f0-9]{64}$/) submissionToken!: string;
-}
-export class BeginProductionOutputCorrectionDto
-  extends VersionedCommandDto
-  implements BeginProductionOutputCorrectionPayload
-{
-  @IsString() @Matches(/^[1-9]\d{0,19}$/) currentRevisionId!: string;
-  @IsString() @IsNotEmpty() @MaxLength(5000) reason!: string;
-}
+import { PageQueryDto } from '../../../../../presentation/http/dto/page-query.dto.js';
 
-export class BeginProductionOutputReinspectionDto
-  extends VersionedCommandDto
-  implements BeginProductionOutputReinspectionPayload
-{
-  @IsOptional() @IsString() @Matches(/^[1-9]\d{0,19}$/) currentRevisionId: string | null = null;
+export class ProductionOutputParamDto {
+  @IsString() @Matches(/^[1-9]\d{0,19}$/) outputId!: string;
+}
+export class ProductionOutputQueryDto extends PageQueryDto implements ProductionOutputQuery {
+  @IsOptional() @IsString() @Matches(/^[1-9]\d{0,19}$/) batchId?: string;
+  @IsOptional() @IsString() @MaxLength(100) keyword?: string;
+  @IsOptional() @IsIn(PRODUCTION_OUTPUT_STATUSES) status?: ProductionOutputQuery['status'];
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+    return value;
+  })
+  @IsBoolean()
+  pendingOnly?: boolean;
+}
+export class RevokeProductionOutputDto implements RevokeProductionOutputPayload {
   @IsString() @IsNotEmpty() @MaxLength(5000) reason!: string;
 }
-export class ReviewProductionOutputMaterialDto
-  extends VersionedCommandDto
-  implements ReviewProductionOutputMaterialPayload
-{
-  @IsString() @Matches(/^[a-f0-9]{64}$/) checkToken!: string;
-  @IsString() @Matches(/^[1-9]\d{0,19}$/) targetId!: string;
-  @IsString() @IsNotEmpty() @MaxLength(5000) reason!: string;
+export class ProductionOutputInboundTargetDto {
+  @IsIn(['new_batch', 'existing_batch']) mode!: 'new_batch' | 'existing_batch';
+  @ValidateIf(
+    (value: ProductionOutputInboundTargetDto) =>
+      value.mode === 'existing_batch' || value.itemBatchId !== undefined,
+  )
+  @IsString()
+  @Matches(/^[1-9]\d{0,19}$/)
+  itemBatchId?: string;
+  @ValidateIf(
+    (value: ProductionOutputInboundTargetDto) =>
+      value.mode === 'existing_batch' || value.version !== undefined,
+  )
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  version?: number;
+}
+export class CreateProductionOutputInboundDto implements CreateProductionOutputInboundPayload {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @Matches(/^[1-9]\d{0,19}$/, { each: true })
+  outputIds!: string[];
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ProductionOutputInboundTargetDto)
+  target!: CreateProductionOutputInboundPayload['target'];
+  @IsOptional() @IsString() @MaxLength(5000) remark?: string | null;
 }

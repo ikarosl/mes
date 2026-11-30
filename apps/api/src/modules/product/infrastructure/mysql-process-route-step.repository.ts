@@ -4,8 +4,8 @@ import { withTransaction } from '@company/database';
 import type { CommandContext } from '../../../common/audit/audit.types.js';
 import { writeTransactionalAudit } from '../../../common/audit/transactional-audit-writer.js';
 import { DATABASE_POOL } from '../../../infrastructure/database/database.module.js';
+import { AttachmentReferenceService, AttachmentService } from '../../attachment/public.js';
 import { ProductDomainError } from '../domain/product.errors.js';
-import { lockTechnicalFileSnapshot } from './mysql-product-reference-locks.js';
 import type {
   ProcessRouteStatus,
   ProcessRouteStepItem,
@@ -17,7 +17,11 @@ type Db = Pool | PoolConnection;
 
 @Injectable()
 export class MysqlProcessRouteStepRepository implements ProcessRouteStepRepository {
-  constructor(@Inject(DATABASE_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(DATABASE_POOL) private readonly pool: Pool,
+    private readonly attachments: AttachmentService,
+    private readonly attachmentReferences: AttachmentReferenceService,
+  ) {}
 
   async listRouteSteps(routeId: string): Promise<ProcessRouteStepItem[]> {
     await this.routeRecord(this.pool, routeId);
@@ -29,17 +33,15 @@ export class MysqlProcessRouteStepRepository implements ProcessRouteStepReposito
         step_code_snapshot: string;
         step_name_snapshot: string;
         description_snapshot: string | null;
-        default_owner_id: number | null;
         sop_file_id: number | null;
         sop_file_name_snapshot: string | null;
-        need_inspection: number;
         status: number;
         remark: string | null;
       })[]
     >(
       `SELECT rs.id,rs.process_step_id,rs.step_order,rs.step_code_snapshot,rs.step_name_snapshot,rs.description_snapshot,
-                    rs.default_owner_id,rs.sop_file_id,rs.sop_file_name_snapshot,
-                    rs.need_inspection,rs.status,rs.remark
+                    rs.sop_file_id,rs.sop_file_name_snapshot,
+                    rs.status,rs.remark
              FROM process_route_steps rs
              WHERE rs.route_id=? AND rs.is_deleted=0 ORDER BY rs.step_order`,
       [routeId],
@@ -51,11 +53,8 @@ export class MysqlProcessRouteStepRepository implements ProcessRouteStepReposito
       stepCode: row.step_code_snapshot,
       stepName: row.step_name_snapshot,
       description: row.description_snapshot,
-      defaultOwnerId: row.default_owner_id === null ? null : String(row.default_owner_id),
-      defaultOwnerName: null,
       sopFileId: row.sop_file_id === null ? null : String(row.sop_file_id),
       sopFileName: row.sop_file_name_snapshot,
-      needInspection: Boolean(row.need_inspection),
       status: row.status,
       remark: row.remark,
     }));
@@ -96,7 +95,7 @@ export class MysqlProcessRouteStepRepository implements ProcessRouteStepReposito
         >(
           `SELECT ps.step_code,ps.step_name,ps.description,ps.default_sop_file_id
                 FROM process_steps ps
-                WHERE ps.id=? AND ps.is_deleted=0 AND ps.status=1`,
+                WHERE ps.id=? AND ps.is_deleted=0 AND ps.status=1 FOR SHARE`,
           [item.processStepId],
         );
         if (!step) throw new ProductDomainError('NOT_FOUND', '路线引用的工序不存在或已停用');
@@ -104,17 +103,20 @@ export class MysqlProcessRouteStepRepository implements ProcessRouteStepReposito
           item.sopFileId ??
           (step.default_sop_file_id === null ? null : String(step.default_sop_file_id));
         const sop = resolvedSopFileId
-          ? await lockTechnicalFileSnapshot(connection, resolvedSopFileId)
+          ? (await this.attachments.requireAvailable([resolvedSopFileId], 'sop'))[0]
           : null;
+        if (resolvedSopFileId && (!sop || !sop.versionNo)) {
+          throw new ProductDomainError('NOT_FOUND', '路线引用的 SOP 缺少有效版本');
+        }
         snapshots.push({
           ...item,
           stepCode: step.step_code,
           stepName: step.step_name,
           description: step.description,
           sopFileId: resolvedSopFileId,
-          sopFileName: sop?.file_name ?? null,
-          sopObjectKey: sop?.object_key ?? null,
-          sopVersionNo: sop?.version_no ?? null,
+          sopFileName: sop?.fileName ?? null,
+          sopObjectKey: sop?.objectKey ?? null,
+          sopVersionNo: sop?.versionNo ?? null,
         });
       }
       await connection.execute(
@@ -123,11 +125,11 @@ export class MysqlProcessRouteStepRepository implements ProcessRouteStepReposito
       );
       for (const item of snapshots) {
         await connection.execute(
-          `INSERT INTO process_route_steps (route_id,process_step_id,step_order,step_code_snapshot,step_name_snapshot,description_snapshot,default_owner_id,sop_file_id,sop_file_name_snapshot,sop_object_key_snapshot,sop_version_no_snapshot,need_inspection,status,remark,created_by,updated_by)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          `INSERT INTO process_route_steps (route_id,process_step_id,step_order,step_code_snapshot,step_name_snapshot,description_snapshot,sop_file_id,sop_file_name_snapshot,sop_object_key_snapshot,sop_version_no_snapshot,status,remark,created_by,updated_by)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON DUPLICATE KEY UPDATE process_step_id=VALUES(process_step_id),step_code_snapshot=VALUES(step_code_snapshot),step_name_snapshot=VALUES(step_name_snapshot),
-             description_snapshot=VALUES(description_snapshot),default_owner_id=VALUES(default_owner_id),sop_file_id=VALUES(sop_file_id),
-             sop_file_name_snapshot=VALUES(sop_file_name_snapshot),sop_object_key_snapshot=VALUES(sop_object_key_snapshot),sop_version_no_snapshot=VALUES(sop_version_no_snapshot),need_inspection=VALUES(need_inspection),
+             description_snapshot=VALUES(description_snapshot),sop_file_id=VALUES(sop_file_id),
+             sop_file_name_snapshot=VALUES(sop_file_name_snapshot),sop_object_key_snapshot=VALUES(sop_object_key_snapshot),sop_version_no_snapshot=VALUES(sop_version_no_snapshot),
              status=VALUES(status),remark=VALUES(remark),updated_by=VALUES(updated_by),is_deleted=0,deleted_by=NULL,deleted_at=NULL`,
           [
             routeId,
@@ -136,17 +138,37 @@ export class MysqlProcessRouteStepRepository implements ProcessRouteStepReposito
             item.stepCode,
             item.stepName,
             item.description,
-            item.defaultOwnerId || null,
             item.sopFileId,
             item.sopFileName,
             item.sopObjectKey,
             item.sopVersionNo,
-            Number(item.needInspection),
             item.status ?? 1,
             item.remark ?? null,
             audit.actorId,
             audit.actorId,
           ],
+        );
+      }
+      const currentSteps = await this.listRouteStepRecords(connection, routeId);
+      const currentStepIds = new Set(currentSteps.map((step) => String(step.id)));
+      for (const removed of before) {
+        if (!currentStepIds.has(String(removed.id))) {
+          await this.attachmentReferences.setReference(
+            'product_route_step',
+            String(removed.id),
+            'sop',
+            null,
+            audit,
+          );
+        }
+      }
+      for (const step of currentSteps) {
+        await this.attachmentReferences.setReference(
+          'product_route_step',
+          String(step.id),
+          'sop',
+          step.sop_file_id === null ? null : String(step.sop_file_id),
+          audit,
         );
       }
       await this.audit(
@@ -184,9 +206,10 @@ export class MysqlProcessRouteStepRepository implements ProcessRouteStepReposito
         step_order: number;
         step_code_snapshot: string;
         step_name_snapshot: string;
+        sop_file_id: number | null;
       })[]
     >(
-      'SELECT id,process_step_id,step_order,step_code_snapshot,step_name_snapshot FROM process_route_steps WHERE route_id=? AND is_deleted=0 ORDER BY step_order',
+      'SELECT id,process_step_id,step_order,step_code_snapshot,step_name_snapshot,sop_file_id FROM process_route_steps WHERE route_id=? AND is_deleted=0 ORDER BY step_order',
       [routeId],
     );
     return rows;
