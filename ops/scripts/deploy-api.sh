@@ -60,7 +60,7 @@ chown root:root "${candidate_env}"
 chmod 600 "${candidate_env}"
 MES_COMPOSE_ENV="${candidate_env}"
 mes_log "Validating Compose configuration for ${image}."
-mes_compose config --quiet
+mes_compose config --quiet >/dev/null 2>&1 || fail 'Compose configuration validation failed; review deploy.env without printing resolved secrets'
 mes_log 'Pulling the immutable API image.'
 mes_compose pull api
 # 准备阶段允许启动缺失或停止的依赖；既有 MySQL/MinIO 不随应用发布重建升级。
@@ -72,7 +72,7 @@ mes_stop_api
 # 这是迁移前的必经步骤；失败会退出，下面的迁移和应用切换都不会执行。
 # 备份目录由共享函数打印 Backup completed: ...，恢复时显式传给 --backup。
 mes_create_backup release "${image}"
-# 使用本次候选镜像中的 SQL 和运行器，连接参数由 Compose 的 api.env 提供。
+# 使用本次候选镜像中的 SQL 和运行器，连接参数由 Compose 从 deploy.env 显式注入。
 mes_log 'Running database migrations with the candidate API image.'
 mes_compose run --rm --no-deps api node node_modules/@company/database/dist/migrate.js
 mes_compose run --rm --no-deps api node node_modules/@company/database/dist/migrate-status.js

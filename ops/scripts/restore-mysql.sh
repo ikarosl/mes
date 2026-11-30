@@ -2,7 +2,7 @@
 
 # 数据库恢复入口：restore-mysql.sh --backup '/绝对路径/完成目录' --target-database 新库名。
 # --backup 必须是含 metadata/校验文件的整个目录，不是单独的 sql.gz，也不自动选最新备份。
-# 只恢复到尚不存在的新库；不覆盖旧库，不自动改 api.env 的 DB_NAME 或切换应用镜像。
+# 只恢复到尚不存在的新库；不覆盖旧库，不自动改 deploy.env 的 MES_DB_NAME 或切换应用镜像。
 set -Eeuo pipefail
 IFS=$'\n\t'
 export PATH='/usr/sbin:/usr/bin:/sbin:/bin'

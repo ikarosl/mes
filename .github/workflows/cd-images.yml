@@ -295,7 +295,7 @@ jobs:
             fail 'Verified SSH connection failed; check host reachability, authorized_keys, and the deployment username.'
 
       - name: Synchronize changed server control files
-        # 先更新服务器执行入口；不上传 api.env/mysql.env 等凭证配置。
+        # 只同步运行控制文件，服务器上的 deploy.env 由管理员维护。
         if: env.CONTROL_CHANGED == 'true'
         shell: bash
         run: |

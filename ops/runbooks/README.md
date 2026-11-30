@@ -2,6 +2,8 @@
 
 服务器端 Compose、固定持久化目录与发布入口见 [Docker Compose 测试服务器部署](compose-server-deployment.md)。
 
+[单机 Coolify 部署与恢复方案](coolify-single-server.md)说明目标配置、发布失败的处理、配套备份及 WSL 本地演练。
+
 [API 镜像交付说明](api-image-release.md)覆盖 CI 成功后的 Docker Hub 镜像构建、不可变 digest 交付和后续部署顺序边界。
 
 数据库 migration 后的首次 system seed、管理员初始化和可选演示数据见[数据库首次初始化](database-initialization.md)。

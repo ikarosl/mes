@@ -8,6 +8,7 @@ IFS=$'\n\t'
 export PATH='/usr/sbin:/usr/bin:/sbin:/bin'
 umask 077
 readonly STACK_DIR='/opt/easy-mes'
+readonly DEPLOY_ENV='/etc/easy-mes/deploy.env'
 readonly LOCK_FILE='/run/lock/easy-mes-deploy.lock'
 readonly UNIT_DIR='/etc/systemd/system'
 readonly -a CONTROL_FILES=(compose.prod.yml deploy-api.sh deploy-web.sh apply-control.sh
@@ -56,7 +57,7 @@ trap 'exit 143' TERM
 compose_with() {
   local compose_file="$1"
   shift
-  local -a args=(--project-name easy-mes --env-file /etc/easy-mes/deploy.env)
+  local -a args=(--project-name easy-mes --env-file "${DEPLOY_ENV}")
   if [[ -s "${STACK_DIR}/release.env" ]]; then args+=(--env-file "${STACK_DIR}/release.env"); fi
   timeout --foreground --signal=TERM --kill-after=10s 600s docker compose "${args[@]}" --file "${compose_file}" "$@"
 }
@@ -66,16 +67,21 @@ compose_with() {
 revision="$1"
 bundle_dir="/tmp/easy-mes-control-${revision}"
 [[ -d "${bundle_dir}" && ! -L "${bundle_dir}" ]] || fail 'control bundle is missing or a symlink'
-for command in docker flock timeout; do command -v "${command}" >/dev/null 2>&1 || fail "${command} is required"; done
+for command in docker flock stat timeout; do command -v "${command}" >/dev/null 2>&1 || fail "${command} is required"; done
 exec 9>"${LOCK_FILE}"
 flock -n 9 || fail 'another easy-mes deployment or maintenance task is running'
 [[ ! -e "${STACK_DIR}/mysql-maintenance.state" ]] || fail 'database maintenance is active; control updates cannot restart services'
+[[ -f "${DEPLOY_ENV}" && ! -L "${DEPLOY_ENV}" && -s "${DEPLOY_ENV}" ]] || fail "required regular configuration is missing: ${DEPLOY_ENV}"
+[[ "$(stat -c '%u' -- "${DEPLOY_ENV}")" == 0 ]] || fail "configuration must be owned by root: ${DEPLOY_ENV}"
+mode="$(stat -c '%a' -- "${DEPLOY_ENV}")"
+(( (8#${mode} & 077) == 0 )) || fail "configuration must only be accessible by root: ${DEPLOY_ENV}"
 # 全部文件先检查，再替换；已有维护状态时拒绝重启应用。
 for name in "${CONTROL_FILES[@]}" "${UNIT_FILES[@]}"; do
   [[ -f "${bundle_dir}/${name}" && ! -L "${bundle_dir}/${name}" ]] || fail "bundle file must be regular: ${name}"
   if [[ "${name}" == *.sh ]]; then bash -n "${bundle_dir}/${name}"; fi
  done
-compose_with "${bundle_dir}/compose.prod.yml" config --quiet
+compose_with "${bundle_dir}/compose.prod.yml" config --quiet >/dev/null 2>&1 || \
+  fail 'candidate Compose validation failed; review deploy.env without printing resolved secrets'
 running_services="$(compose_with "${STACK_DIR}/compose.prod.yml" ps --services --status running)"
 applications=()
 while IFS= read -r name; do

@@ -35,7 +35,7 @@ install_example_if_missing() {
   local source="$1"
   local target="$2"
 
-  if [[ ! -e "${target}" ]]; then
+  if [[ ! -e "${target}" && ! -L "${target}" ]]; then
     install -o root -g root -m 600 "${source}" "${target}"
     printf 'created %s; replace its placeholder values before startup\n' "${target}"
   fi
@@ -90,12 +90,9 @@ main() {
   if [[ -d /run/systemd/system ]]; then systemctl daemon-reload; fi
 
   # 【步骤 4：生成初始配置】按“模板 → 正式配置”的对应关系调用上方函数。
-  # deploy.env 配置镜像仓库与端口；mysql.env 配置数据库；minio.env 配置对象存储；
-  # api.env 配置后端连接和鉴权。模板仅在正式文件缺失时复制，不会补改已有文件中的字段。
+  # deploy.env 汇总人工部署配置和凭证，SMTP 配置单独保存。
+  # 模板仅在正式文件缺失时复制，不会补改已有文件中的字段。
   install_example_if_missing "${SOURCE_ROOT}/ops/config/etc/easy_mes/deploy.env.example" "${CONFIG_DIR}/deploy.env"
-  install_example_if_missing "${SOURCE_ROOT}/ops/config/etc/easy_mes/mysql.env.example" "${CONFIG_DIR}/mysql.env"
-  install_example_if_missing "${SOURCE_ROOT}/ops/config/etc/easy_mes/minio.env.example" "${CONFIG_DIR}/minio.env"
-  install_example_if_missing "${SOURCE_ROOT}/ops/config/etc/easy_mes/api.env.example" "${CONFIG_DIR}/api.env"
   install_example_if_missing "${SOURCE_ROOT}/ops/config/etc/easy_mes/backup-mail.conf.example" "${CONFIG_DIR}/backup-mail.conf"
 
   # 【步骤 5：提示后续人工工作】编辑刚才的配置，准备有效的 MinIO 许可证，再发布 API/Web。

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 恢复到隔离 MinIO 的同名新 Bucket；不覆盖现有桶，不自动修改业务配置。
-# target-env 只需包含目标 S3_*，与 api.env 分开保存为 root:root 600。
+# target-env 只需包含目标 S3_*，与 deploy.env 分开保存为 root:root 600。
 set -Eeuo pipefail
 IFS=$'\n\t'
 export PATH='/usr/sbin:/usr/bin:/sbin:/bin'
@@ -17,7 +17,9 @@ source "${library}"
 backup="$2"
 target_env="$4"
 [[ "${backup}" == /* && -d "${backup}" && ! -L "${backup}" ]] || mes_fail 'backup must be an absolute regular directory'
-[[ "${target_env}" == /* && "$(realpath "${target_env}")" != /etc/easy-mes/api.env ]] || mes_fail 'use a separate target S3 configuration'
+[[ "${target_env}" == /* ]] || mes_fail 'use a separate absolute target S3 configuration'
+target_path="$(realpath -- "${target_env}")"
+[[ "${target_path}" != "${MES_DEPLOY_ENV}" ]] || mes_fail 'use a separate target S3 configuration'
 mes_require_runtime
 mes_take_lock
 mes_require_file "${target_env}" true

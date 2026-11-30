@@ -4,6 +4,7 @@
 # 调用入口持有文件描述符 9 的发布锁，整个流程不重复加锁；服务器无需安装 Node。
 # 以下路径是脚本内固定常量，不是通过 export 传入的备份环境变量。
 readonly MES_STACK_DIR='/opt/easy-mes'
+readonly MES_DEPLOY_ENV='/etc/easy-mes/deploy.env'
 # 已完成备份目录的父目录；每次备份再生成带时间和唯一后缀的子目录。
 readonly MES_BACKUP_DIR='/srv/easy-mes/backups/mysql'
 # 维护标记跨进程退出保留，记录原服务状态；文件存在不等于已完成备份。
@@ -34,7 +35,7 @@ mes_require_runtime() {
     command -v "${command}" >/dev/null 2>&1 || mes_fail "required command is missing: ${command}"
   done
   mes_require_file "${MES_STACK_DIR}/compose.prod.yml"
-  for file in deploy.env api.env mysql.env minio.env minio.license; do
+  for file in deploy.env minio.license; do
     mes_require_file "/etc/easy-mes/${file}" true
   done
   if [[ -e "${MES_COMPOSE_ENV}" ]]; then mes_require_file "${MES_COMPOSE_ENV}" true; fi
@@ -57,9 +58,8 @@ mes_compose() {
     (( remaining > 0 )) || mes_fail 'database maintenance exceeded its 20-minute deadline'
     if (( remaining < command_timeout )); then command_timeout="${remaining}"; fi
   fi
-  # deploy.env 负责仓库/端口等 Compose 配置；MES_COMPOSE_ENV 选择正式或候选镜像。
-  # api.env / mysql.env 等容器变量由 compose.prod.yml 中的 env_file 加载。
-  local -a args=(--project-name easy-mes --env-file /etc/easy-mes/deploy.env)
+  # deploy.env 提供人工配置，Compose 按服务显式映射；MES_COMPOSE_ENV 只选择正式或候选镜像。
+  local -a args=(--project-name easy-mes --env-file "${MES_DEPLOY_ENV}")
   if [[ -s "${MES_COMPOSE_ENV}" ]]; then args+=(--env-file "${MES_COMPOSE_ENV}"); fi
   timeout --foreground --signal=TERM --kill-after=10s "${command_timeout}s" \
     docker compose "${args[@]}" --file "${MES_STACK_DIR}/compose.prod.yml" "$@"
@@ -101,20 +101,17 @@ mes_current_image() {
 }
 
 mes_source_database() {
-  local database host port
-  # api.env 的 DB_NAME 决定当前业务库；DB_HOST / DB_PORT 限定为本 Compose 的 mysql:3306。
+  local database
+  # deploy.env 的 MES_DB_NAME 决定当前业务库；Compose 固定连接 mysql:3306。
   # MYSQL_DATABASE 只用于首次初始化，切库后容器内的旧值不能作为备份源库。
-  host="$(mes_connection_value DB_HOST)"
-  port="$(mes_connection_value DB_PORT)"
-  database="$(mes_connection_value DB_NAME)"
-  [[ "${host}" == mysql && "${port}" == 3306 ]] || mes_fail 'backup/restore only supports api.env DB_HOST=mysql and DB_PORT=3306'
-  [[ "${database}" =~ ^[A-Za-z0-9_]{1,64}$ ]] || mes_fail 'DB_NAME must use 1-64 ASCII letters, digits or underscores'
+  database="$(mes_connection_value MES_DB_NAME)"
+  [[ "${database}" =~ ^[A-Za-z0-9_]{1,64}$ ]] || mes_fail 'MES_DB_NAME must use 1-64 ASCII letters, digits or underscores'
   case "${database}" in mysql|sys|information_schema|performance_schema) mes_fail 'system databases are not backup targets';; esac
   printf '%s\n' "${database}"
 }
 
 mes_connection_value() {
-  # 把 api.env 当文本读取，不 source 执行；连接定位值必须是明确字面值。
+  # 把 deploy.env 当文本读取，不 source 执行；业务库名必须是明确字面值。
   local value
   value="$(awk -v wanted="$1" '
     /^[[:space:]]*(#|$)/ { next }
@@ -129,9 +126,9 @@ mes_connection_value() {
       }
     }
     END { if (count != 1) exit 1; print value }
-  ' /etc/easy-mes/api.env)" || mes_fail "api.env requires exactly one ${1}"
+  ' "${MES_DEPLOY_ENV}")" || mes_fail "deploy.env requires exactly one ${1}"
   if [[ "${value}" == \"*\" || "${value}" == \'*\' ]]; then value="${value:1:${#value}-2}"; fi
-  [[ "${value}" =~ ^[A-Za-z0-9_]+$ ]] || mes_fail "api.env ${1} must be a literal value without interpolation"
+  [[ "${value}" =~ ^[A-Za-z0-9_]+$ ]] || mes_fail "deploy.env ${1} must be a literal value without interpolation"
   printf '%s\n' "${value}"
 }
 
@@ -271,14 +268,14 @@ mes_create_backup() (
   mes_require_runtime
   install -d -o root -g root -m 700 "${MES_BACKUP_DIR}"
   work="$(mktemp -d "${MES_BACKUP_DIR}/.incomplete.XXXXXX")"
-  # 导出前核对源库存在；API 在运行时还核对其实际连接库与 api.env 一致。
+  # 导出前核对源库存在；API 在运行时还核对其实际连接库与 deploy.env 一致。
   database="$(mes_source_database)"
   [[ "$(mes_mysql --execute="SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='${database}'" 2>"${work}/diagnostic.log")" == 1 ]] || \
     mes_fail 'configured source database does not exist or cannot be inspected'
   [[ -z "$(mes_compose ps --status running --quiet api)" ]] || api_was_running=true
   if [[ "${api_was_running}" == true ]]; then
     [[ "$(mes_compose exec -T api sh -ceu 'printf "%s:%s:%s\n" "$DB_HOST" "$DB_PORT" "$DB_NAME"')" == "mysql:3306:${database}" ]] || \
-      mes_fail 'running API database configuration differs from api.env; stop writes and review the intended database before backup'
+      mes_fail 'running API database configuration differs from deploy.env; stop writes and review the intended database before backup'
   fi
   mes_begin_maintenance "${mode}-backup" "${target}"
   maintenance_started=true

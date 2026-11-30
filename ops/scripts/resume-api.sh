@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 维护后的应用恢复入口：resume-api.sh 'sha256:<digest>' --database-reviewed。
-# 先人工核对/恢复数据库，再在 api.env 选库、release.env 选择匹配的 API/Web 镜像。
+# 先人工核对/恢复数据库，再在 deploy.env 选库、release.env 选择匹配的 API/Web 镜像。
 # 本脚本只核对迁移状态并启动服务，不执行迁移、down，也不把失败记录改为成功。
 set -Eeuo pipefail
 IFS=$'\n\t'

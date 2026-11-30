@@ -17,17 +17,14 @@ export PATH='/usr/sbin:/usr/bin:/sbin:/bin'
 umask 077
 
 # 【固定配置】PROJECT_NAME 标识这套服务，STACK_DIR 存放运行文件，COMPOSE_FILE 描述各服务如何运行。
-# RELEASE_ENV 记录当前 API/Web 镜像；DEPLOY_ENV 提供人工维护的仓库、端口等配置。
-# API_ENV、MYSQL_ENV、MINIO_ENV 分别提供后端、数据库、对象存储配置，MINIO_LICENSE 是对象存储许可证。
+# RELEASE_ENV 记录当前 API/Web 镜像；DEPLOY_ENV 提供人工维护的部署配置和凭证。
+# Compose 只向各服务映射所需变量，MINIO_LICENSE 是单独保存的对象存储许可证。
 # LOCK_FILE 用于防止多个发布任务同时更新服务器。
 readonly PROJECT_NAME='easy-mes'
 readonly STACK_DIR='/opt/easy-mes'
 readonly COMPOSE_FILE="${STACK_DIR}/compose.prod.yml"
 readonly RELEASE_ENV="${STACK_DIR}/release.env"
 readonly DEPLOY_ENV='/etc/easy-mes/deploy.env'
-readonly API_ENV='/etc/easy-mes/api.env'
-readonly MYSQL_ENV='/etc/easy-mes/mysql.env'
-readonly MINIO_ENV='/etc/easy-mes/minio.env'
 readonly MINIO_LICENSE='/etc/easy-mes/minio.license'
 readonly LOCK_FILE='/run/lock/easy-mes-deploy.lock'
 
@@ -83,7 +80,7 @@ require_root_owned_control_file() {
 require_root_only_secret_file() {
   local file="$1"
   local uid mode
-  [[ -s "${file}" ]] || fail "required secret file is missing or empty: ${file}"
+  [[ -f "${file}" && ! -L "${file}" && -s "${file}" ]] || fail "required regular secret file is missing or empty: ${file}"
   uid="$(stat -c '%u' -- "${file}")"
   mode="$(stat -c '%a' -- "${file}")"
   [[ "${uid}" == '0' ]] || fail "secret file must be owned by root: ${file}"
@@ -186,9 +183,6 @@ main() {
   # 即使只发布一个应用，完整的 Compose 服务定义仍引用这些文件，因此要一起检查。
   require_root_owned_control_file "${COMPOSE_FILE}"
   require_root_only_secret_file "${DEPLOY_ENV}"
-  require_root_only_secret_file "${API_ENV}"
-  require_root_only_secret_file "${MYSQL_ENV}"
-  require_root_only_secret_file "${MINIO_ENV}"
   require_root_only_secret_file "${MINIO_LICENSE}"
 
   # 【步骤 5：确定完整镜像地址】从人工配置读取 Web 镜像仓库，确认属于允许的 Docker Hub 仓库后，组合本次版本摘要。
@@ -213,7 +207,8 @@ main() {
   # 这一步不启动服务，也不替换正式发布记录；检查失败时直接结束。
   write_candidate_release "${image}"
   log "Validating Compose configuration for ${image}."
-  compose "${candidate_env}" config --quiet
+  compose "${candidate_env}" config --quiet >/dev/null 2>&1 || \
+    fail 'Compose configuration validation failed; review deploy.env without printing resolved secrets'
   # 【步骤 8：下载 Web 镜像】根据候选配置拉取指定 digest 的 Web 镜像。
   # 不运行数据库迁移，也不拉取 API 镜像；下载失败时正式发布记录还没有切换。
   log 'Pulling the immutable Web image.'

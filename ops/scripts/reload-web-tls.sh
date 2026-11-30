@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Certbot deploy hook：只在 easy-mes 证书续期成功后校验并重载正在运行的 Web。
+# 安装位置 /etc/letsencrypt/renewal-hooks/deploy/easy-mes-reload
 set -Eeuo pipefail
 export PATH='/usr/sbin:/usr/bin:/sbin:/bin'
 

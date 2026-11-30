@@ -1,6 +1,6 @@
 # Docker Compose 测试服务器部署
 
-`infra/compose/compose.prod.yml` 在单机测试服务器运行 MySQL、MinIO、API 和承载管理端的 Nginx。业务流量通过 Nginx HTTPS 入口进入，默认公网端口为 `8091`；公网 `80` 用于证书验证和 HTTPS 跳转。MySQL 和 MinIO 控制台分别通过宿主机 `13306`、`19001` 端口供维护人员访问；MinIO S3 API 和应用 API 不发布宿主机端口，服务之间通过 Compose 网络通信。
+`infra/compose/compose.prod.yml` 在单机测试服务器运行 MySQL、MinIO、API 和承载管理端的 Nginx。按部署模板配置时，公网 `8091` 提供 HTTPS 业务入口，公网 `80` 用于证书验证和 HTTPS 跳转。MySQL 和 MinIO 控制台默认仅通过宿主机回环地址的 `13306`、`19001` 端口供维护人员访问；MinIO S3 API 和应用 API 不发布宿主机端口，服务之间通过 Compose 网络通信。
 
 ## 服务器目录
 
@@ -24,10 +24,7 @@
 └── release.env                   # 当前 API/Web 镜像 digest，由发布脚本维护
 
 /etc/easy-mes/
-├── deploy.env                  # 固定镜像仓库、基础镜像和端口
-├── api.env
-├── mysql.env
-├── minio.env
+├── deploy.env                  # 唯一人工维护的应用与 Compose 环境配置；root:root 600
 ├── backup-mail.conf           # 人工配置 SMTP；root:root 600
 └── minio.license
 
@@ -108,9 +105,6 @@ temp_deploy/
         └── etc/
             └── easy_mes/
                 ├── deploy.env.example
-                ├── api.env.example
-                ├── mysql.env.example
-                ├── minio.env.example
                 └── backup-mail.conf.example
 ```
 
@@ -140,7 +134,7 @@ sudo bash ops/scripts/install-easy-mes-compose
 - 安装半月备份 service/timer 到 `/etc/systemd/system` 并刷新单元，不启用或启动任务；已有人工启用状态保留。
 - 安装 Certbot 的续期后重载钩子到 `/etc/letsencrypt/renewal-hooks/deploy/easy-mes-reload`；不安装 Certbot 或申请证书。
 - 从 `backup-mail.conf.example` 创建缺失的 `/etc/easy-mes/backup-mail.conf`，已有配置保留；SMTP 账号、授权码与收件人由管理员按[备份手册](mysql-backup-restore.md#保留周期与失败邮件)填写。
-- 将四份 `.env.example` 复制为 `/etc/easy-mes/*.env`，仅补充不存在的配置文件，保留已有人工配置。Nginx 配置由容器启动入口生成，安装器不创建宿主机 Nginx 配置文件。
+- 仅在缺失时从 `deploy.env.example` 创建 `/etc/easy-mes/deploy.env`，保留已有人工配置。Nginx 配置由容器启动入口生成，安装器不创建宿主机 Nginx 配置文件。
 
 安装脚本不安装 Docker、不拉取镜像、不启动容器、不执行 migration 或 seed，也不创建
 管理员、SSH/sudo 授权、MinIO license、HTTPS 证书或 `release.env`。`release.env` 由后续发布脚本维护。
@@ -149,68 +143,61 @@ sudo bash ops/scripts/install-easy-mes-compose
 
 ## 人工配置
 
-安装后修改服务器 `/etc/easy-mes` 中的实际配置文件，模板中的占位值必须替换。
+应用、数据库和对象存储的环境配置只在服务器 `/etc/easy-mes/deploy.env` 人工维护。按[完整模板](../config/etc/easy_mes/deploy.env.example)填写并替换占位值；不要将服务器凭证写回上传包或仓库，也不要 `source` 这份配置。
 
 | 文件 | 配置内容与一致性要求 |
 | --- | --- |
-| `deploy.env` | API/Web 镜像仓库、基础镜像、宿主机绑定地址与端口映射，以及统一提供给应用、Nginx 模板和健康检查的 Web/API 内部端口。 |
-| `mysql.env` | 数据库名、应用数据库账号及密码、root 密码；首次使用空数据目录时初始化。 |
-| `api.env` | 数据库连接、JWT 和 S3 配置。`DB_NAME/DB_USER/DB_PASSWORD` 分别对应 `mysql.env` 的 `MYSQL_DATABASE/MYSQL_USER/MYSQL_PASSWORD`。容器间使用 `DB_HOST=mysql`、`DB_PORT=3306`。 |
-| `minio.env` | MinIO 服务凭证；按当前模板部署时，`api.env` 的 S3 账号和密码与之对应，`S3_ENDPOINT=http://minio:9000`。 |
+| `deploy.env` | 镜像仓库、基础镜像、绑定地址与六个端口，以及应用、MySQL、MinIO 所需的配置和凭证。Compose 逐项映射到各服务，不把整份文件注入容器。 |
+| `/opt/easy-mes/release.env` | 发布脚本维护当前 API/Web 不可变镜像引用；是发布记录，不合并进人工配置。 |
+| `backup-mail.conf` | 宿主机 curl 使用的 SMTP 配置；由 systemd 调用的备份入口发送提醒，不注入应用容器，见[备份手册](mysql-backup-restore.md#保留周期与失败邮件)。 |
 | `minio.license` | 人工提供有效 AIStor license；镜像下载成功不代表 license 已准备好。 |
 
-四份 env 和 license 必须归 root 所有，采用 `600` 权限。JWT 密钥等配置按模板要求填写，
-不要将服务器凭证写回上传包或仓库。修改初始化变量不会重置已有数据库账号；重建测试库的
-前提与步骤见[数据库初始化](database-initialization.md#可选重建开发测试库)。
+`/etc/easy-mes` 为 root:root `700`，其中配置和 license 为 root:root `600` 的普通文件。JWT 等配置按模板要求填写。修改初始化变量不会重置已有数据库账号；重建测试库的前提与步骤见[数据库初始化](database-initialization.md#可选重建开发测试库)。
 
-`/etc/easy-mes/deploy.env` 至少配置：
+统一配置与容器环境的关系如下：
 
-```dotenv
-API_IMAGE_REPOSITORY=docker.io/<docker-hub-username>/easy-mes-api
-WEB_IMAGE_REPOSITORY=docker.io/<docker-hub-username>/easy-mes-web
-HTTP_BIND_ADDRESS=0.0.0.0
-HTTP_PORT=80
-WEB_LISTEN_PORT=8091
-API_PORT=3000
-TLS_SERVER_NAME=替换为证书对应的公网IPv4
-HTTPS_BIND_ADDRESS=0.0.0.0
-HTTPS_PORT=8091
-MYSQL_BIND_ADDRESS=0.0.0.0
-MYSQL_PORT=13306
-MINIO_CONSOLE_BIND_ADDRESS=0.0.0.0
-MINIO_CONSOLE_PORT=19001
-```
+| 人工配置项 | 容器中的用途 |
+| --- | --- |
+| `MES_DB_NAME`、`MES_DB_USER`、`MES_DB_PASSWORD` | 同时映射为 API 的 `DB_NAME/DB_USER/DB_PASSWORD` 和 MySQL 的 `MYSQL_DATABASE/MYSQL_USER/MYSQL_PASSWORD`；后者只在空数据目录首次初始化时创建库与应用账号。API 固定使用 `DB_HOST=mysql`、`DB_PORT=3306`。 |
+| `MYSQL_ROOT_PASSWORD` | 用于 MySQL root 和容器内备份恢复。测试模板用 `MES_SHARED_USER` 与 `MES_SHARED_PASSWORD` 为 MySQL 业务账号、MinIO 和 API 提供同一组凭据，root 也取同一密码。已有独立配置继续有效；切换既有实例前须同步轮换库内账号。 |
+| `MINIO_ROOT_USER`、`MINIO_ROOT_PASSWORD` | 交给 MinIO；默认也映射为 API 的 S3 访问凭据。使用独立应用账号时，在同一文件成对填写 `S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`，API 优先使用该账号。 |
+| JWT、`S3_ENDPOINT`、`S3_BUCKET` 及模板中的其他应用配置 | 只交给 API。默认 S3 内部端点是 `http://minio:9000`，端点、区域、Bucket 等仍可按实际部署配置。 |
+| Web/API 端口、TLS 名称 | 按用途交给 API、Web、Nginx 模板和健康检查；Web 不接收数据库、JWT 或 S3 凭证。 |
 
 私有 Docker Hub 仓库需要 root 使用只读 token 登录。不要把 token 写进仓库或命令参数。
 
-这些变量是保存在服务器 `deploy.env` 中的持久配置。发布脚本通过
-`docker compose --env-file /etc/easy-mes/deploy.env` 加载，Compose 将其替换到
-`${变量名:-默认值}` 中；不需要每次在命令行临时设置变量。仓库中的 `.env.example`
-只用于首次安装生成配置，不是服务器运行时读取的文件。
+发布脚本通过 `--env-file /etc/easy-mes/deploy.env` 加载服务器配置。`HTTP_PORT`、`HTTPS_PORT`、`MYSQL_PORT`、`MINIO_CONSOLE_PORT`、`API_PORT` 均为必填项。`PUBLIC_BIND_ADDRESS` 同时控制 Web 的 HTTP/HTTPS，默认 `0.0.0.0`；`MANAGEMENT_BIND_ADDRESS` 同时控制 MySQL 与 MinIO 控制台，默认 `127.0.0.1`。公网客户端需要直连维护端口时，可显式设置管理绑定地址，并仅向维护 IP 放行安全组。
+
+先执行只读校验；缺失或空的必填项会在启动容器前报出变量名。不要省略 `--quiet`、输出容器环境或使用 `bash -x`，以免显示密钥。
+
+```bash
+docker compose --env-file /etc/easy-mes/deploy.env -f /opt/easy-mes/compose.prod.yml config --quiet
+```
 
 ### Nginx 配置生成与端口来源
 
 公网 8091 → 容器 443
             └─ HTTPS：提供前端页面，反向代理 API 请求
 
-公网 80   → 容器 8091
+公网 80   → 容器 80
             ├─ /.well-known/acme-challenge/ → 返回证书验证文件
             └─ 普通页面请求 → 跳转到 https://公网IP:8091
 
-端口统一在宿主机 `/etc/easy-mes/deploy.env` 中维护。默认 Web 内部端口为 `8091`，API 内部端口为
+公网映射端口在宿主机 `/etc/easy-mes/deploy.env` 中维护。Web 容器固定监听 HTTP `80`，API 默认监听
 `3000`；业务入口使用容器固定端口 `443`。外部 HTTPS 端口由 `HTTPS_PORT` 控制，
 HTTP-01 验证入口必须通过公网 `80` 到达 HTTP 监听端口。
 
+从容器内监听 `8091` 的旧镜像升级时，Web 镜像或其 Nginx 模板、HTTP 端口映射和健康检查须一起切换。回退时也要匹配这三项。
+
 | 变量（位于 `deploy.env`） | 使用位置 |
 | --- | --- |
-| `HTTP_BIND_ADDRESS`、`HTTP_PORT` | HTTP 验证与跳转入口，HTTP-01 续期要求公网 80 可达。 |
-| `WEB_LISTEN_PORT` | 传入 Web，生成 Nginx 的监听端口；同时用于 Compose 映射右侧端口和 Web 健康检查。 |
+| `PUBLIC_BIND_ADDRESS`、`HTTP_PORT` | HTTP 验证与跳转入口，HTTP-01 续期要求公网 80 可达。 |
 | `TLS_SERVER_NAME` | 证书对应的公网 IPv4 或域名；用于 HTTPS server_name 和固定跳转目标。 |
-| `HTTPS_BIND_ADDRESS`、`HTTPS_PORT` | HTTPS 宿主机绑定地址与端口，映射到容器固定的 `443`。 |
+| 同一 `PUBLIC_BIND_ADDRESS`、`HTTPS_PORT` | HTTPS 宿主机绑定地址与端口，映射到容器固定的 `443`。 |
 | `API_PORT` | 作为 `APP_PORT` 传入 API，并作为 `API_PORT` 传入 Web，用于 API 监听与 Nginx 代理目标。 |
 
-Web 仅接收生成模板需要的端口和 TLS 配置，不读取 `api.env` 中的凭证。生产 `api.env` 不重复维护
-`APP_PORT`，已有该项时 Compose 的 `environment` 会覆盖它；本地开发根 `.env` 仍使用 `APP_PORT`。生产 `REFRESH_TOKEN_COOKIE_SECURE` 由 Compose
+Web 仅接收生成模板需要的端口和 TLS 配置。生产配置不重复维护
+`APP_PORT`；本地开发根 `.env` 仍使用 `APP_PORT`。生产 `REFRESH_TOKEN_COOKIE_SECURE` 由 Compose
 固定注入 `true`；API 必须重新创建才能采用新的容器环境。
 
 配置在不同阶段的行为如下：
@@ -294,10 +281,9 @@ read -rp 'ACME 联系邮箱: ' MES_ACME_EMAIL
 **二、准备配置并部署。** 创建验证目录，在 `/etc/easy-mes/deploy.env` 填入：
 
 ```dotenv
-HTTP_BIND_ADDRESS=0.0.0.0
+PUBLIC_BIND_ADDRESS=0.0.0.0
 HTTP_PORT=80
 TLS_SERVER_NAME=替换为证书对应的公网IPv4
-HTTPS_BIND_ADDRESS=0.0.0.0
 HTTPS_PORT=8091
 ```
 
@@ -366,32 +352,25 @@ IP 证书有效期约 6 天，必须确认续期任务和演练成功。钩子�
 
 ### MySQL 客户端维护入口
 
-Compose 将 `MYSQL_BIND_ADDRESS:MYSQL_PORT` 映射到 MySQL 容器的 `3306`，默认使用
-`0.0.0.0:13306`。启动前，在安全组中仅允许维护电脑公网 IP/32 访问 TCP `13306`，
-并检查没有其他规则向所有来源放行该端口。数据库客户端使用服务器公网 IP、端口 `13306`
-及具备所需权限的数据库账号连接；映射端口不会创建账号或授予远程登录权限。
-应用容器仍使用 `DB_HOST=mysql`、`DB_PORT=3306`。
+Compose 将 `MANAGEMENT_BIND_ADDRESS:MYSQL_PORT` 映射到 MySQL 容器的 `3306`，部署模板使用
+`127.0.0.1:13306`。维护客户端通过宿主机或 SSH 隧道连接，不必向公网开放数据库端口。例如在维护电脑建立两个管理入口的隧道：
 
-已有安装须将 `MYSQL_BIND_ADDRESS`、`MYSQL_PORT` 补入 `/etc/easy-mes/deploy.env`，
-更新 `/opt/easy-mes/compose.prod.yml` 后由 Compose 重新创建 MySQL 容器以应用映射；
-数据仍保存在 `/srv/easy-mes/mysql`，无需重建数据库。
+```bash
+ssh -N -L 13306:127.0.0.1:13306 -L 19001:127.0.0.1:19001 <用户>@<服务器地址>
+```
+
+数据库客户端连接本机 `127.0.0.1:13306`，使用具备所需权限的数据库账号；映射端口不会创建账号或授予远程登录权限。应用容器仍固定使用 `DB_HOST=mysql`、`DB_PORT=3306`。
+
+确需公网客户端直连时，在 `deploy.env` 显式设置 `MANAGEMENT_BIND_ADDRESS` 为相应宿主机地址，并在安全组中仅允许维护电脑公网 IP/32 访问 TCP `13306` 和 `19001`。该地址同时影响 MySQL 和 MinIO 控制台，不能只检查其中一个端口。修改地址或端口后，须在维护窗口重新创建受影响容器以采用映射，数据仍使用原目录。
 
 ### MinIO 控制台维护入口
 
-Compose 将 `MINIO_CONSOLE_BIND_ADDRESS:MINIO_CONSOLE_PORT` 映射到 MinIO 容器的
-`9001`，默认使用 `0.0.0.0:19001`。启动服务前，在阿里云安全组中仅允许维护电脑当前
-公网 IP（单个 IPv4 地址使用 `/32`）访问 TCP `19001`，并检查没有其他规则向所有来源放行
-该端口。非默认端口不能替代来源 IP 限制。
+Compose 将同一 `MANAGEMENT_BIND_ADDRESS` 与 `MINIO_CONSOLE_PORT` 映射到 MinIO 容器的
+`9001`，部署模板使用 `127.0.0.1:19001`。建立上方 SSH 隧道后，通过 `http://127.0.0.1:19001`
+访问控制台，使用 `deploy.env` 的 `MINIO_ROOT_USER/MINIO_ROOT_PASSWORD` 登录。
 
-服务启动后，通过 `http://服务器公网IP:19001` 访问控制台，使用服务器 `minio.env`
-中配置的账号登录。当前映射提供 HTTP，不提供传输加密；需要 HTTPS 时须另行配置 TLS
-或 HTTPS 反向代理。控制台端口与 S3 API 分开，应用配置仍使用
-`S3_ENDPOINT=http://minio:9000`，本模板不开放公网 S3 API。
-
-已有安装需要手动将上述两个 `MINIO_CONSOLE_*` 变量补入 `/etc/easy-mes/deploy.env`；
-安装脚本不会覆盖已有 env。Compose 文件也须同步更新到 `/opt/easy-mes/compose.prod.yml`。
-首次部署按下方顺序启动即可；已有服务在配置更新后需由 Compose 重新创建 MinIO 容器才能
-应用端口映射，单纯重启 Docker 或容器不会应用 Compose 文件中的新映射。
+当前控制台提供 HTTP，需要 HTTPS 时须另行配置 TLS 或 HTTPS 反向代理；公网直连遵守上方管理入口的来源 IP 限制。控制台端口与 S3 API 分开，默认应用配置为
+`S3_ENDPOINT=http://minio:9000`，本模板不开放公网 S3 API。单纯重启 Docker 或容器不会应用新的绑定或端口映射。
 
 ## 首次部署顺序
 

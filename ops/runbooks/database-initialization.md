@@ -6,7 +6,7 @@ API 发布脚本只执行 migration 和 Bucket 初始化，不在每次部署时
 
 ## 可选：重建开发／测试库
 
-仅在需要完全重置开发／测试库时使用本节。先停止整个 Compose 栈，将已停止的 MySQL 数据目录保留到备份位置，再创建空目录；原数据不会迁移进新库。已有数据目录不会因修改初始化环境变量而更新数据库账号密码，重建后使用 `/etc/easy-mes/mysql.env` 的配置初始化。
+仅在需要完全重置开发／测试库时使用本节。先停止整个 Compose 栈，将已停止的 MySQL 数据目录保留到备份位置，再创建空目录；原数据不会迁移进新库。已有数据目录不会因修改初始化环境变量而更新数据库账号密码，重建后使用 `/etc/easy-mes/deploy.env` 的 `MES_DB_*` 与 `MYSQL_ROOT_PASSWORD` 初始化，映射关系见[人工配置](compose-server-deployment.md#人工配置)。
 
 以下命令在测试服务器以具备目录与 Docker 权限的账号执行。服务目录与备份边界见[部署手册](compose-server-deployment.md)；此处保留旧目录不是自动备份或已验证恢复能力。
 

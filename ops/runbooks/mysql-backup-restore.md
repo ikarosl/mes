@@ -52,7 +52,7 @@ sudo /opt/easy-mes/backup-mysql.sh manual
 
 API 发布由上方统一入口自动执行 `release` 备份。独立维护时也可显式执行 `backup-mysql.sh release '<完整API镜像仓库>@sha256:<digest>'`，成功后保持 Web/API 停写，供人工继续维护；不得以普通备份成功推断可重新启动旧镜像。
 
-三种模式都取得 `/run/lock/easy-mes-deploy.lock`，写入持久的 `/opt/easy-mes/mysql-maintenance.state` 并记录原 API/Web 状态后，停止 Web 入口及 API。API 不发布宿主机端口，Web 停止使候选 API 在 readiness 检查完成前无法接收常规业务流量；维护文件本身不是网关拦截器。备份期间独立 MySQL 会话持有 `FLUSH TABLES WITH READ LOCK`，阻止本实例写入和 DDL；所有基础表必须是 InnoDB，dump 使用 `--single-transaction --quick`。同一停写窗口中使用 API 镜像内的 S3 SDK 导出 `api.env` 的 `S3_BUCKET`，不读取 MinIO 内部磁盘格式；数据库读锁保持到两部分导出结束。维护窗口内不得另行修改 schema、直接写业务库、通过 MinIO 控制台／外部客户端写对象或升级 MySQL/MinIO；还须暂停会修改对象的生命周期任务。锁会话禁止自动重连，取得锁及结束时均确认会话存活；命令、锁等待和整个数据库备份阶段设有超时，失锁、超时或任一步失败均不会发布完成目录。
+三种模式都取得 `/run/lock/easy-mes-deploy.lock`，写入持久的 `/opt/easy-mes/mysql-maintenance.state` 并记录原 API/Web 状态后，停止 Web 入口及 API。API 不发布宿主机端口，Web 停止使候选 API 在 readiness 检查完成前无法接收常规业务流量；维护文件本身不是网关拦截器。备份期间独立 MySQL 会话持有 `FLUSH TABLES WITH READ LOCK`，阻止本实例写入和 DDL；所有基础表必须是 InnoDB，dump 使用 `--single-transaction --quick`。同一停写窗口中使用 API 镜像内的 S3 SDK 导出 `deploy.env` 的 `S3_BUCKET`，不读取 MinIO 内部磁盘格式；数据库读锁保持到两部分导出结束。维护窗口内不得另行修改 schema、直接写业务库、通过 MinIO 控制台／外部客户端写对象或升级 MySQL/MinIO；还须暂停会修改对象的生命周期任务。锁会话禁止自动重连，取得锁及结束时均确认会话存活；命令、锁等待和整个数据库备份阶段设有超时，失锁、超时或任一步失败均不会发布完成目录。
 
 产物落在 `/srv/easy-mes/backups/mysql/<UTC时间>-<模式>-<唯一后缀>/`，目录仅 root 可访问，文件 `600`，创建时 `umask 077`：
 
@@ -94,21 +94,20 @@ sudo /opt/easy-mes/notify-backup-failure.sh mail-test 1
 
 ## 配置与备份目录从哪里来
 
-下表区分服务器配置、脚本内部变量和调用参数；无需为备份导出一组额外的环境变量。
+环境配置统一在 `/etc/easy-mes/deploy.env`，各服务接收范围见[人工配置](compose-server-deployment.md#人工配置)。下表区分服务器配置、脚本内部变量和调用参数；无需为备份导出一组额外的环境变量。
 
 | 来源 | 变量或参数 | 用途 |
 | --- | --- | --- |
-| `/etc/easy-mes/api.env` | `DB_HOST`、`DB_PORT`、`DB_NAME` | 当前业务库定位；备份源库取 `DB_NAME`，仅支持本 Compose 的 `mysql:3306`。 |
-| 同一份 `api.env`，由 Compose 注入 API 容器 | `DB_USER`、`DB_PASSWORD` 及上述连接定位值 | 应用和镜像内的迁移/状态查询使用这套连接；源码本地运行则从仓库根 `.env` 加载，已注入的进程环境优先。 |
-| MySQL 容器环境，最初由 `/etc/easy-mes/mysql.env` 注入 | `MYSQL_ROOT_PASSWORD` | 备份/恢复在容器内通过 socket 使用 root 账号导出和建库；密码不写入备份 metadata。修改宿主机 env 不会自动修改已有数据库密码。 |
-| `/etc/easy-mes/mysql.env` | `MYSQL_DATABASE` | 首次初始化的库名；切库后不能用容器里保留的旧值判断当前业务库。 |
+| `/etc/easy-mes/deploy.env` | `MES_DB_NAME` | 当前业务库定位；映射为 API 的 `DB_NAME`，连接固定为本 Compose 的 `mysql:3306`。也映射为 MySQL 首次初始化的 `MYSQL_DATABASE`；备份不使用已运行 MySQL 容器内可能过时的初始化值来选库。 |
+| 同一份 `deploy.env`，由 Compose 逐项映射到 API | `MES_DB_USER`、`MES_DB_PASSWORD` | 映射为 `DB_USER/DB_PASSWORD`；应用和镜像内的迁移/状态查询使用这套连接。源码本地运行仍从仓库根 `.env` 加载 `DB_*`，已注入的进程环境优先。 |
+| MySQL 容器环境，由 `deploy.env` 逐项映射 | `MYSQL_ROOT_PASSWORD` | 备份/恢复在容器内通过 socket 使用 root 账号导出和建库；密码不写入备份 metadata。修改宿主机 env 不会自动修改已有数据库密码。 |
 | `/etc/easy-mes/deploy.env` + 发布命令参数 | `API_IMAGE_REPOSITORY` + `sha256:<digest>` | 组合本次候选 API 镜像；自动调用的 digest 来自工作流 `API_DIGEST`。 |
 | `/opt/easy-mes/release.env` | `API_IMAGE`、`WEB_IMAGE` | 当前选定的镜像，备份记录到 `metadata.env` 的 `current_api_image`、`current_web_image`。 |
 | `mysql-backup-common.sh` 内部固定常量 | `MES_BACKUP_DIR` | 备份父目录 `/srv/easy-mes/backups/mysql`；不能通过 `export MES_BACKUP_DIR=...` 覆盖。 |
 | `mes_create_backup` 内部变量 | `final_name` | 本次已完成备份的完整目录，由日志 `Backup completed: ...` 输出；子 shell 不会把它导出到调用者环境。 |
 | 恢复脚本的命令参数 | `--backup`、`--target-database` | 明确选择整份备份目录及新库名；不读取 `BACKUP_FILE`，不自动选择“最新备份”。 |
 
-`api.env` 的三项连接定位值须为字面值，可带配对引号，不接受变量展开。备份函数检查到 API 正在运行时，会核对容器的三项值与文件一致；部署入口已停写时按文件中的连接定位值处理。维护前须确认文件指向拟迁移的库，不能一边发布一边修改配置或直接写库。
+`MES_DB_NAME` 须为字面值，可带配对引号，不接受变量展开。备份函数检查到 API 正在运行时，会核对容器的 `DB_HOST/DB_PORT/DB_NAME` 与固定连接和文件中的库名一致；部署入口已停写时按文件中的库名处理。维护前须确认文件指向拟迁移的库，不能一边发布一边修改配置或直接写库。
 
 查找恢复点时，从手动命令输出、CD 的 SSH 部署日志或 `journalctl -u easy-mes-mysql-backup.service` 取得完成目录，并核对其中 `metadata.env` 的源库、完成时间及镜像。文件夹时间使用 UTC（末尾 `Z`），半月定时窗口使用北京时间。发布前备份与故障后留证备份用途不同，不能仅取时间最新的一份用于回退。
 
@@ -129,6 +128,8 @@ sudo journalctl -u easy-mes-mysql-backup.service
 
 ## 恢复演练与新库恢复
 
+**MySQL 8.4.11 逻辑恢复的已知问题。** 如果库中单语句触发器的 `ACTION_STATEMENT` 保留了末尾分号，`mysqldump` 可以成功生成文件，但 `mysql --binary-mode` 回放 dump 的条件注释时可能报 `ERROR 1064`。已确认受影响的定义包括 `trg_step_execution_action_no_update`。遇到此错误应保留原始备份及部分恢复的新库，在另一个空库验证恢复方式，核对触发器正文、执行顺序和运行时约束。跳过触发器会移除生产记录的不可变保护；该恢复点须完成上述核验后才能切流量。
+
 优先在隔离 MySQL 实例演练，使用兼容的 MySQL 版本、源库字符集和必要 DEFINER 账号。运行入口从当前 Compose 的 `mysql` 容器连接；演练实例使用独立安装配置，不能偷偷改生产连接。备份包含 event 时，恢复要求 `event_scheduler=OFF`（或实例启动时 `DISABLED`），避免恢复的 event 在验证前写入；生产依赖 scheduler 时应另建隔离恢复实例，不为演练修改生产全局状态。不含 event 的备份允许 scheduler 保持启用。
 
 指定已完成备份目录和一个**尚不存在**的新数据库名：
@@ -147,7 +148,7 @@ mysqldump 官方导入脚本会暂存并调整会话级外键检查等设置，�
 
 使用同一份完整恢复点。MySQL 按上节恢复到新库；MinIO 恢复到隔离实例中的同名、尚不存在的 Bucket，不能直接覆盖当前业务桶。目标实例使用与源实例兼容的版本和有效许可证，并接入 `easy-mes_backend` Docker 网络；不要挂载当前 `/srv/easy-mes/minio` 数据目录。服务器无需安装 Node，恢复复用当前 API 镜像内的 S3 客户端。
 
-在 `/etc/easy-mes/restore-s3.env` 中填写目标 `S3_ENDPOINT`、原名 `S3_BUCKET`、`S3_REGION`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`、`S3_FORCE_PATH_STYLE`（可选 `S3_SESSION_TOKEN`），文件为 root:root 600。端点指向隔离实例，不能复制后仍指向当前 MinIO：
+在 `/etc/easy-mes/restore-s3.env` 中填写目标 `S3_ENDPOINT`、原名 `S3_BUCKET`、`S3_REGION`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`、`S3_FORCE_PATH_STYLE`（可选 `S3_SESSION_TOKEN`），文件为 root:root 600。该文件只属于隔离恢复目标，不合并进日常 `deploy.env`；端点指向隔离实例，不能复制后仍指向当前 MinIO：
 
 ```bash
 sudo /opt/easy-mes/restore-minio.sh \
@@ -176,7 +177,7 @@ sudo /opt/easy-mes/backup-mysql.sh release \
 
 当前门禁要求所选镜像识别全部已登记迁移，常见适用情形是没有数据库迁移的应用发布。即使人工判断新增字段兼容旧代码，只要旧镜像不认识新迁移记录也会拒绝启动；本入口不提供跳过检查的参数或自动兼容判断。
 
-恢复新库后，由 DBA 核验原应用数据库账号对新库的访问授权，脚本不擅自扩大权限，缺少授权时 readiness 会失败。再将 `/etc/easy-mes/api.env` 的 `DB_NAME` 与 `/etc/easy-mes/mysql.env` 的 `MYSQL_DATABASE` 指向新库，并按恢复点 `metadata.env` 中的 `current_api_image` / `current_web_image` 在 `release.env` 显式选择匹配的 API/Web digest。首次部署尚无 Web 镜像记录时，该项为空，须人工核对适配的版本，不能猜测或使用 `latest`。密码继续仅存 `600` 的人工配置。数据库恢复不会自动恢复这些配置、账号或 MinIO 文件；附件按上方配套恢复入口处理，人工核对后再切换应用。
+恢复新库后，由 DBA 核验原应用数据库账号对新库的访问授权，脚本不擅自扩大权限，缺少授权时 readiness 会失败。再将 `/etc/easy-mes/deploy.env` 的 `MES_DB_NAME` 指向新库，并按恢复点 `metadata.env` 中的 `current_api_image` / `current_web_image` 在 `release.env` 显式选择匹配的 API/Web digest。首次部署尚无 Web 镜像记录时，该项为空，须人工核对适配的版本，不能猜测或使用 `latest`。密码继续仅存 `600` 的人工配置。数据库恢复不会自动恢复这些配置、账号或 MinIO 文件；附件按上方配套恢复入口处理，人工核对后再切换应用。
 
 迁移失败不会自动把字段改回去；恢复数据库会回到所选备份时间点。只有发布前已停写、备份完整且验证成功，并且此后没有需保留的新写入等条件满足时，才能按该恢复点讨论无数据损失。上线后已产生的数据不会因恢复旧备份自动保留，应从保留的问题库及留证备份核对恢复点后的新增和修改，按所属模块允许的业务操作人工补录、纠正并核验附件，不直接合并不兼容表或篡改不可变事实；不能承诺任意故障和降级都无损。
 

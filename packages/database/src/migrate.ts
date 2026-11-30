@@ -4,7 +4,7 @@ import { readMigrations } from './migration-utils.js';
 import { migrationErrorCode, runMigrations } from './migration-runner.js';
 
 // Turbo 会在 packages/database 目录执行任务，因此必须显式加载工作区根目录 .env。
-// 服务器使用 Compose 从 api.env 注入的 DB_*，已有进程环境不会被 .env 覆盖。
+// 服务器由 Compose 注入 DB_*，已有进程环境不会被 .env 覆盖。
 loadWorkspaceEnv();
 const migrations = await readMigrations();
 // 只负责运行迁移；停写和备份由 deploy-api.sh 在调用本入口之前完成。
