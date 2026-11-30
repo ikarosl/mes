@@ -1,8 +1,5 @@
 -- Independent table templates; no Product IDs or scene registration are required.
 -- Existing content, version and disabled/deleted state remain user-owned.
-SET @business_template_demo_actor = (
-  SELECT id FROM users WHERE username='admin' AND deleted_at IS NULL LIMIT 1
-);
 
 INSERT INTO business_templates (name,content,status,created_by,updated_by)
 SELECT '微带参数模板',
@@ -19,7 +16,7 @@ SELECT '微带参数模板',
       JSON_OBJECT('key','外形尺寸','value','','unit','mm')
     )
   ),
-  'enabled',@business_template_demo_actor,@business_template_demo_actor
+  'enabled',@demo_actor_id,@demo_actor_id
 WHERE NOT EXISTS (SELECT 1 FROM business_templates WHERE name='微带参数模板');
 
 INSERT INTO business_templates (name,content,status,created_by,updated_by)
@@ -37,7 +34,7 @@ SELECT '机械尺寸参数模板',
       JSON_OBJECT('key','重量','value','','unit','g')
     )
   ),
-  'enabled',@business_template_demo_actor,@business_template_demo_actor
+  'enabled',@demo_actor_id,@demo_actor_id
 WHERE NOT EXISTS (SELECT 1 FROM business_templates WHERE name='机械尺寸参数模板');
 
 INSERT INTO business_templates (name,content,status,created_by,updated_by)
@@ -50,7 +47,7 @@ SELECT '停用参数模板示例',
     ),
     'rows',JSON_ARRAY(JSON_OBJECT('key','参考参数','value','','unit',''))
   ),
-  'disabled',@business_template_demo_actor,@business_template_demo_actor
+  'disabled',@demo_actor_id,@demo_actor_id
 WHERE NOT EXISTS (SELECT 1 FROM business_templates WHERE name='停用参数模板示例');
 
 INSERT INTO business_templates (name,content,status,created_by,updated_by)
@@ -66,7 +63,7 @@ SELECT '交接事项模板',
       JSON_OBJECT('topic','待办交接','owner','','note','')
     )
   ),
-  'enabled',@business_template_demo_actor,@business_template_demo_actor
+  'enabled',@demo_actor_id,@demo_actor_id
 WHERE NOT EXISTS (SELECT 1 FROM business_templates WHERE name='交接事项模板');
 
 INSERT INTO business_templates (name,content,status,created_by,updated_by)
@@ -75,7 +72,7 @@ SELECT '空白备注模板',
     'columns',JSON_ARRAY(JSON_OBJECT('key','note','label','备注')),
     'rows',JSON_ARRAY()
   ),
-  'enabled',@business_template_demo_actor,@business_template_demo_actor
+  'enabled',@demo_actor_id,@demo_actor_id
 WHERE NOT EXISTS (SELECT 1 FROM business_templates WHERE name='空白备注模板');
 
 INSERT INTO business_templates (name,content,status,created_by,updated_by)
@@ -95,5 +92,5 @@ SELECT '来料检验初始模板',
       JSON_OBJECT('inspectionItem','数量','acceptanceRequirement','','inspectionTool','目视','contentDescription','','inspectionResult','')
     )
   ),
-  'enabled',@business_template_demo_actor,@business_template_demo_actor
+  'enabled',@demo_actor_id,@demo_actor_id
 WHERE NOT EXISTS (SELECT 1 FROM business_templates WHERE name='来料检验初始模板');

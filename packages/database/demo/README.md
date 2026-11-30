@@ -19,7 +19,7 @@
 
 两个“微带”物料位于“半成品 → 微带电路”分类，均为外购；分类名称不表示开放自产半成品链路。任务选版和研发提需按[任务规则](../../../apps/api/src/modules/production/docs/database/work-orders-and-batches.md)办理。
 
-`admin` 账号不在演示数据中，仍由 `pnpm db:bootstrap-admin` 通过环境变量初始化。演示账号共用的密码不会写入 SQL，执行时由 `DEMO_USER_PASSWORD` 生成 bcrypt 哈希。
+管理员账号由 `pnpm db:bootstrap-admin` 独立初始化。加载 demo 时，`ADMIN_USERNAME` 指定已经初始化的管理员用户名，未设置时默认 `admin`。运行器先确认该账号启用且未删除，再将其 ID 统一用于样例的创建人和更新人。账号不存在、停用、已删除或与下表演示账号重名时，在写入任何演示数据前退出。管理员的密码、资料与角色由独立初始化及业务管理维护。演示账号共用的密码由 `DEMO_USER_PASSWORD` 生成 bcrypt 哈希。
 
 | 账号                           | 角色编码              | 验收职责                                                                               |
 | ------------------------------ | --------------------- | -------------------------------------------------------------------------------------- |
@@ -35,6 +35,8 @@
 
 ```powershell
 corepack pnpm db:init
+# 与独立初始化管理员时使用的 ADMIN_USERNAME 保持一致。
+$env:ADMIN_USERNAME='admin'
 $env:ALLOW_DEMO_SEED='1'
 $env:DEMO_USER_PASSWORD='<至少 6 位的演示密码>'
 corepack pnpm db:seed:demo
@@ -104,6 +106,6 @@ SQL demo 不伪造对象存储 locator，成品和精确版本初始规格书可
 
 演示成品的 BOM 默认 `draft`，不生成审批配置、申请或批准记录。生产管理员演示角色具备审批查看和处理权限；管理员可在审批流程配置页选择“生产管理员 → 系统管理员”两级，使用 `production-001` 和 `.env` 初始化的管理员分别处理。流程配置权限仍由系统管理员管理，演示操作工不获得审批资格。
 
-重建库后先 `pnpm db:init`，再显式运行 `ALLOW_DEMO_SEED=1 DEMO_USER_PASSWORD='<演示密码>' pnpm db:seed:demo`。工单仍是草稿；批量工单下达后，须先在产品页提交 BOM 并完成审批，才能创建批量任务；研发任务不要求 BOM 审批。
+完成 `pnpm db:init` 后，按上方入口指定已初始化的 `ADMIN_USERNAME` 并显式加载 demo。工单仍是草稿；批量工单下达后，须先在产品页提交 BOM 并完成审批，才能创建批量任务；研发任务不要求 BOM 审批。
 
 重复加载 demo 仅补缺失的草稿 BOM，锁成品聚合根并递增实际变更的 version；待审、已批准和软删除成品不会因此变动。不写入 `products.default_route_id`，工艺路线由创建任务的人员选择。System 演示账号与授权仍按本脚本重置，不用于保留用户手工调整后的角色分配。

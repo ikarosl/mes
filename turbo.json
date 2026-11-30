@@ -90,6 +90,7 @@
         "DB_NAME",
         "DB_CONNECTION_LIMIT",
         "ALLOW_DEMO_SEED",
+        "ADMIN_USERNAME",
         "DEMO_USER_PASSWORD"
       ]
     },
@@ -167,6 +168,7 @@
         "DB_NAME",
         "DB_CONNECTION_LIMIT",
         "ALLOW_DEMO_SEED",
+        "ADMIN_USERNAME",
         "DEMO_USER_PASSWORD"
       ]
     },

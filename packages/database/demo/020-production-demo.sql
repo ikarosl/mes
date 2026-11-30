@@ -1,6 +1,5 @@
 -- Draft examples only: version choice requires an administrator's demand confirmation.
 -- The demo runner wraps this file and numbering writes in the same transaction.
-SET @demo_actor_id = (SELECT id FROM users WHERE username = 'admin' AND deleted_at IS NULL LIMIT 1);
 SET @demo_number_date = DATE_FORMAT(CURRENT_DATE(), '%Y-%m-%d');
 
 CREATE TEMPORARY TABLE demo_work_order_candidates AS

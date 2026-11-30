@@ -1,9 +1,6 @@
 -- Procurement state samples only. No receipt, quality, allocation or inventory facts are fabricated.
 -- Only missing remark markers are inserted; reruns preserve samples that retain their leading marker.
 -- Unit-price inputs keep long digits and trailing zeros; totals use the inclusive quotation times quantity.
-SET @purchase_status_demo_actor = (
-  SELECT id FROM users WHERE username='admin' AND deleted_at IS NULL LIMIT 1
-);
 -- Derived text and session variables must match the business schema, independent of connection collation.
 SET @purchase_status_demo_date = CONVERT(DATE_FORMAT(CURRENT_DATE(), '%Y-%m-%d') USING utf8mb4) COLLATE utf8mb4_0900_ai_ci;
 SET @purchase_status_demo_prefix = CONVERT(@demo_purchase_order_prefix USING utf8mb4) COLLATE utf8mb4_0900_ai_ci;
@@ -37,7 +34,7 @@ FROM (
     '[demo-purchase-state-cancel] 无到货采购取消验收：可先结束部分行，再整单取消，核对状态及通用操作日志。'
 ) sample JOIN procurement_supplier supplier ON supplier.supplier_name=sample.supplier_name AND supplier.is_deleted=0
 WHERE (SELECT COUNT(*) FROM demo_purchase_status_lines)=3
-  AND @purchase_status_demo_actor IS NOT NULL
+  AND @demo_actor_id IS NOT NULL
   AND NOT EXISTS(SELECT 1 FROM procurement_order o WHERE o.remark LIKE CONCAT(sample.marker,'%'));
 
 SET @purchase_status_demo_count = (SELECT COUNT(*) FROM demo_purchase_status_candidates);
@@ -53,8 +50,8 @@ SET @purchase_status_demo_sequence_start = (
 INSERT INTO procurement_order(purchase_no,supplier_id,work_order_id,source_type,status,remark,ordered_by,ordered_at,created_by,updated_by,version)
 SELECT CONCAT(@purchase_status_demo_prefix,REPLACE(@purchase_status_demo_date,'-',''),'-',@purchase_status_demo_sequence_start+sequence_no),
   supplier_id,NULL,'stock',status,remark,
-  IF(status='ordered',@purchase_status_demo_actor,NULL),IF(status='ordered',NOW(),NULL),
-  @purchase_status_demo_actor,@purchase_status_demo_actor,IF(status='ordered',1,0)
+  IF(status='ordered',@demo_actor_id,NULL),IF(status='ordered',NOW(),NULL),
+  @demo_actor_id,@demo_actor_id,IF(status='ordered',1,0)
 FROM demo_purchase_status_candidates;
 
 INSERT INTO procurement_order_line(purchase_order_id,line_no,item_id,material_variant_id,
@@ -62,7 +59,7 @@ INSERT INTO procurement_order_line(purchase_order_id,line_no,item_id,material_va
 SELECT o.id,l.line_no,l.item_id,l.material_variant_id,l.item_code,l.variant_code,l.unit,l.quantity,
   l.tax_exclusive_amount,l.tax_inclusive_amount,13,l.total_amount,
   IF(l.total_amount IS NULL,NULL,'calculated'),
-  IF(o.status='ordered','open','draft'),@purchase_status_demo_actor,@purchase_status_demo_actor,IF(o.status='ordered',1,0)
+  IF(o.status='ordered','open','draft'),@demo_actor_id,@demo_actor_id,IF(o.status='ordered',1,0)
 FROM demo_purchase_status_candidates sample JOIN procurement_order o ON o.purchase_no=
   CONCAT(@purchase_status_demo_prefix,REPLACE(@purchase_status_demo_date,'-',''),'-',@purchase_status_demo_sequence_start+sample.sequence_no)
 CROSS JOIN demo_purchase_status_lines l;

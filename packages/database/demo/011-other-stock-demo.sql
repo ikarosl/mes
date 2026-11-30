@@ -41,13 +41,12 @@ SELECT r.id, p.id FROM roles r JOIN permissions p ON
   ))
 WHERE r.code IN ('demo-other-inbound', 'demo-other-outbound');
 
-SET @other_stock_demo_actor = (SELECT id FROM users WHERE username = 'admin' AND deleted_at IS NULL LIMIT 1);
 SET @other_stock_demo_material_category = (SELECT id FROM item_categories WHERE category_code = 'mat-microstrip-001');
 SET @other_stock_demo_product_category = (SELECT id FROM item_categories WHERE category_code = 'product-microstrip-001');
 
 INSERT INTO materials (material_code, material_name, category_id, unit, acquire_method, spec_values, status, created_by, updated_by)
 SELECT sample.code, sample.name, @other_stock_demo_material_category, sample.unit, 'purchased', JSON_OBJECT('columns', JSON_ARRAY(), 'rows', JSON_ARRAY()), sample.status,
-  @other_stock_demo_actor, @other_stock_demo_actor
+  @demo_actor_id, @demo_actor_id
 FROM (
   SELECT 'demo-stock-multi' code, '库存演示连接线' name, '根' unit, 1 status UNION ALL
   SELECT 'demo-stock-meter', '库存演示连接线', '米', 1 UNION ALL
@@ -61,7 +60,7 @@ INSERT INTO material_variants (
 )
 SELECT m.id, sample.major_version, sample.minor_version,
   CONCAT(m.material_code, '-', sample.major_version, '-', sample.minor_version), JSON_ARRAY(), sample.status,
-  @other_stock_demo_actor, @other_stock_demo_actor
+  @demo_actor_id, @demo_actor_id
 FROM (
   SELECT 'demo-stock-multi' code, 'v1' major_version, 'A' minor_version, 1 status UNION ALL
   SELECT 'demo-stock-multi', 'v1', 'B', 1 UNION ALL
@@ -81,6 +80,6 @@ INSERT INTO products (
 )
 SELECT sample.code, '库存演示控制组件', @other_stock_demo_product_category, '套', 'self_made',
   JSON_OBJECT('columns', JSON_ARRAY(), 'rows', JSON_ARRAY()), JSON_ARRAY(), sample.status,
-  @other_stock_demo_actor, @other_stock_demo_actor
+  @demo_actor_id, @demo_actor_id
 FROM (SELECT 'demo-stock-product' code, 1 status UNION ALL SELECT 'demo-stock-product-second', 1 UNION ALL SELECT 'demo-stock-product-disabled', 0) sample
 WHERE NOT EXISTS (SELECT 1 FROM products p WHERE p.item_code = sample.code);

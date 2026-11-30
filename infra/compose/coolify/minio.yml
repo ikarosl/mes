@@ -10,8 +10,8 @@ services:
       - --console-address
       - :9001
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
+      MINIO_ROOT_USER: '{{environment.MES_SHARED_USER}}'
+      MINIO_ROOT_PASSWORD: '{{environment.MES_SHARED_PASSWORD}}'
     volumes:
       - minio-restore-drill-01:/mnt/data
       - type: bind
@@ -30,6 +30,12 @@ services:
       retries: 30
       start_period: 20s
     restart: unless-stopped
+    networks:
+      - mes-app
+
+networks:
+  mes-app:
+    external: true
 
 volumes:
   minio-restore-drill-01:

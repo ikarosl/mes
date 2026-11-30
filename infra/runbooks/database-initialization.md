@@ -46,6 +46,16 @@ docker compose run -T --rm --no-deps --pull never \
   node node_modules/@company/database/dist/bootstrap-admin.js
 unset ADMIN_PASSWORD ADMIN_USERNAME ADMIN_DISPLAY_NAME
 ```
+内部运行：
+```
+export ADMIN_PASSWORD="xxx"
+export ADMIN_USERNAME=hzbeat_admin
+export ADMIN_DISPLAY_NAME='系统管理员'
+node node_modules/@company/database/dist/bootstrap-admin.js
+unset ADMIN_PASSWORD ADMIN_USERNAME ADMIN_DISPLAY_NAME
+```
+
+
 
 `bootstrap-admin` 重跑会按本次输入重置目标管理员密码。普通部署仅更新镜像与配置。
 
@@ -62,16 +72,20 @@ docker compose run -T --rm --no-deps --pull never api \
 
 ## 可选演示数据
 
-演示或联调环境可在 migration 与 system seed 成功后显式执行，前提与重复执行范围见[演示数据说明](../../packages/database/demo/README.md)。
+演示或联调环境可在 migration、system seed 与独立管理员初始化成功后显式执行。`ADMIN_USERNAME` 填已经初始化的管理员用户名，运行器将该账号 ID 用作样例的创建人和更新人。前提与重复执行范围见[演示数据说明](../../packages/database/demo/README.md)。
 
 ```bash
 read -rsp '请输入演示账号密码（至少 6 位）: ' DEMO_USER_PASSWORD
 echo
 export DEMO_USER_PASSWORD
+export ADMIN_USERNAME=admin # 改为独立初始化时使用的实际用户名。
 docker compose run -T --rm --no-deps --pull never \
-  -e NODE_ENV=development -e ALLOW_DEMO_SEED=1 -e DEMO_USER_PASSWORD api \
+  -e NODE_ENV=development -e ALLOW_DEMO_SEED=1 -e DEMO_USER_PASSWORD -e ADMIN_USERNAME api \
   node node_modules/@company/database/dist/seed-demo.js
-unset DEMO_USER_PASSWORD
+unset DEMO_USER_PASSWORD ADMIN_USERNAME
 ```
-
-Demo seed 按业务编码幂等更新。`admin` 由 `bootstrap-admin` 单独创建。
+容器内直接初始化：
+```
+ADMIN_USERNAME=hzbeat_admin DEMO_USER_PASSWORD=123456 ALLOW_DEMO_SEED=1 NODE_ENV=development node node_modules/@company/database/dist/seed-demo.js
+```
+Demo seed 按业务编码幂等更新，管理员由 `bootstrap-admin` 单独创建与维护。

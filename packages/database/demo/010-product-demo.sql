@@ -1,4 +1,3 @@
-SET @demo_actor_id = (SELECT id FROM users WHERE username = 'admin' AND deleted_at IS NULL LIMIT 1);
 
 INSERT INTO item_categories (parent_id, category_code, category_name, item_kind, status, created_by, updated_by)
 SELECT NULL, 'mat-semi-001', '半成品', 'material', 1, @demo_actor_id, @demo_actor_id

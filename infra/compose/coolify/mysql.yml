@@ -6,10 +6,12 @@ services:
       - --default-time-zone=+08:00
       - --log-bin-trust-function-creators=1
     environment:
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-mes}
-      MYSQL_USER: ${MYSQL_USER:?}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      MYSQL_DATABASE: '{{environment.MES_DB_NAME}}'
+      MYSQL_USER: '{{environment.MES_SHARED_USER}}'
+      MYSQL_PASSWORD: '{{environment.MES_SHARED_PASSWORD}}'
+      MYSQL_ROOT_PASSWORD: '{{environment.MES_SHARED_PASSWORD}}'
+    ports:
+      - '${MYSQL_PUBLIC_PORT:-13306}:3306'
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
@@ -19,12 +21,11 @@ services:
       retries: 12
       start_period: 30s
     networks:
-      - database
+      - mes-app
 
 networks:
-  database:
+  mes-app:
     external: true
-    name: ${DB_NETWORK:-coolify}
 
 volumes:
   mysql-data:
