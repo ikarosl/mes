@@ -16,19 +16,6 @@ const BOTH_COMPONENT_INPUTS = new Set([
   'turbo.json',
 ]);
 
-const SERVER_CONTROL_INPUTS = new Set([
-  'infra/compose/compose.prod.yml',
-  'ops/scripts/apply-control.sh',
-  'ops/scripts/deploy-api.sh',
-  'ops/scripts/deploy-web.sh',
-  'ops/scripts/mysql-backup-common.sh',
-  'ops/scripts/backup-mysql.sh',
-  'ops/scripts/restore-mysql.sh',
-  'ops/scripts/resume-api.sh',
-  'ops/config/systemd/easy-mes-mysql-backup.service',
-  'ops/config/systemd/easy-mes-mysql-backup.timer',
-]);
-
 export const classifyReleaseChanges = ({ affectedPackages, changedFiles, forceAll = false }) => {
   const packages = new Set(affectedPackages);
   const files = changedFiles.map(normalizePath);
@@ -43,7 +30,6 @@ export const classifyReleaseChanges = ({ affectedPackages, changedFiles, forceAl
       forceAll || sharedImageInputChanged || apiImageInputChanged || packages.has(API_PACKAGE),
     webChanged:
       forceAll || sharedImageInputChanged || webImageInputChanged || packages.has(WEB_PACKAGE),
-    controlChanged: forceAll || files.some((file) => SERVER_CONTROL_INPUTS.has(file)),
   };
 };
 
@@ -112,7 +98,7 @@ const main = () => {
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `api_changed=${String(result.apiChanged)}\nweb_changed=${String(result.webChanged)}\ncontrol_changed=${String(result.controlChanged)}\n`,
+      `api_changed=${String(result.apiChanged)}\nweb_changed=${String(result.webChanged)}\n`,
     );
   }
 

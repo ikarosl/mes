@@ -13,14 +13,14 @@ test('only the API is released when Turbo marks the API as affected', () => {
       affectedPackages: ['@company/database', '@company/api'],
       changedFiles: [],
     }),
-    { apiChanged: true, webChanged: false, controlChanged: false },
+    { apiChanged: true, webChanged: false },
   );
 });
 
 test('only the web image is released when Turbo marks the admin app as affected', () => {
   assert.deepEqual(
     classifyReleaseChanges({ affectedPackages: ['@company/admin-web'], changedFiles: [] }),
-    { apiChanged: false, webChanged: true, controlChanged: false },
+    { apiChanged: false, webChanged: true },
   );
 });
 
@@ -30,28 +30,28 @@ test('a web Dockerfile or Nginx change only releases the web image', () => {
       affectedPackages: [],
       changedFiles: ['infra\\docker\\web.Dockerfile', 'infra/nginx/default.conf'],
     }),
-    { apiChanged: false, webChanged: true, controlChanged: false },
+    { apiChanged: false, webChanged: true },
   );
 });
 
 test('shared root build inputs release both images', () => {
   assert.deepEqual(
     classifyReleaseChanges({ affectedPackages: [], changedFiles: ['pnpm-lock.yaml'] }),
-    { apiChanged: true, webChanged: true, controlChanged: false },
+    { apiChanged: true, webChanged: true },
   );
 });
 
 test('documentation changes do not release application images', () => {
   assert.deepEqual(
     classifyReleaseChanges({ affectedPackages: [], changedFiles: ['docs/deployment.md'] }),
-    { apiChanged: false, webChanged: false, controlChanged: false },
+    { apiChanged: false, webChanged: false },
   );
 });
 
 test('an unknown base forces a conservative full release', () => {
   assert.deepEqual(
     classifyReleaseChanges({ affectedPackages: [], changedFiles: [], forceAll: true }),
-    { apiChanged: true, webChanged: true, controlChanged: true },
+    { apiChanged: true, webChanged: true },
   );
 });
 
@@ -145,23 +145,4 @@ test('a zero or empty supplied base never becomes the release base', () => {
 
 test('released tag constant keeps the stable ref name', () => {
   assert.equal(RELEASED_TAG, 'released');
-});
-
-test('Compose and deployment entry changes request a server control sync', () => {
-  for (const file of [
-    'infra/compose/compose.prod.yml',
-    'ops/scripts/deploy-api.sh',
-    'ops/scripts/mysql-backup-common.sh',
-    'ops/scripts/backup-mysql.sh',
-    'ops/scripts/restore-mysql.sh',
-    'ops/scripts/resume-api.sh',
-    'ops/config/systemd/easy-mes-mysql-backup.service',
-    'ops/config/systemd/easy-mes-mysql-backup.timer',
-  ]) {
-    assert.deepEqual(
-      classifyReleaseChanges({ affectedPackages: [], changedFiles: [file] }),
-      { apiChanged: false, webChanged: false, controlChanged: true },
-      file,
-    );
-  }
 });

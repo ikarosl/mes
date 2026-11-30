@@ -1,35 +1,65 @@
-# 单机 Coolify 部署与恢复方案
+# 单机 Coolify 部署
 
-云端隔离演练由 Coolify 管理 Web、API、MySQL 和 MinIO。仓库的 [SSH 与 Compose 部署手册](compose-server-deployment.md)适用于原发布流程。
+Coolify 管理同一台服务器上的 Web、API、MySQL 和 MinIO。Web 容器的 Nginx 提供公网 HTTP 跳转与 HTTPS，宿主机 Certbot 管理证书续期。镜像构建和交付见[镜像手册](api-image-release.md)，变量归属与 Coolify 共享引用统一见 [deploy.env.example](../deploy.env.example)。
 
-## 发布和配置
+## 资源与持久化
 
-隔离演练在 Coolify 的环境级共享变量中保存 `MES_SHARED_USER` 与 `MES_SHARED_PASSWORD`。API 的 `DB_USER`、`S3_ACCESS_KEY_ID` 和 MinIO 的 `MINIO_ROOT_USER` 引用 `{{environment.MES_SHARED_USER}}`，对应的三个密码引用 `{{environment.MES_SHARED_PASSWORD}}`。MySQL 业务账号与 root 使用相同密码时，持有任一服务凭据即持有 root 密码；已初始化实例须同步库内账号与 Coolify 数据库凭据，并验证新连接。JWT 签名密钥独立配置。
+| Coolify 资源 | 仓库配置 | 职责 |
+| --- | --- | --- |
+| MySQL 原生数据库 | 面板中的数据库设置 | MySQL 8.4、数据库账号、初始库和持久化卷 |
+| MinIO Compose | [minio.yml](../../infra/compose/coolify/minio.yml) | 对象存储、命名数据卷及许可证文件 |
+| API Compose | [api.yml](../../infra/compose/coolify/api.yml) | 拉取预构建 API 镜像并注入运行变量 |
+| Web Compose | [web.yml](../../infra/compose/coolify/web.yml) | 拉取预构建 Web 镜像，挂载证书并发布 `80:80`、`443:443` |
 
-- GitHub Actions 负责测试、构建并将受影响的镜像推送到 Docker Hub。自动部署开关开启时，CI 通过后由 CD 将本次镜像的不可变 digest 交给 Coolify。手动发布选择同一 digest，同时发布 API 和 Web 时先等 API 就绪。关闭自动部署或 CI 失败时，线上继续运行当前版本。切换时让旧 SSH 作业和新面板只有一方能执行发布。[现有开关和镜像交付](api-image-release.md)
-- 云端演练的 Web 和 API 各用一个 Coolify Compose 资源拉取预构建镜像。首次部署前创建 Docker 网络 `mes-switch-test-app`，两份 Compose 都以同名外部网络接入。Nginx 通过 Docker DNS 动态解析 `api:3000`，因此 API 初始化时可同时启动 Web 和访问静态登录页。业务登录须等 API 就绪。数据库与附件存储独立持久化，数据库、JWT、S3 变量在面板配置。
-- 演练用 Web 直接发布 `80:80` 和 `443:443`，沿用 Certbot 证书和 HTTP 验证目录。使用内置旧模板的镜像时，通过 Web 的 Compose 配置提供[当前 Nginx 模板](../../infra/nginx/default.conf.template)。Certbot 的部署钩子须指向此 Web 容器并在重载前执行 `nginx -t`。
-- 使用自有域名时，让 Coolify 代理负责公网 `80/443` 及 HTTPS 证书签发、续期。让 Web 在容器内提供 HTTP，并保留 `/api` 转发、上传限制和安全 Cookie 所需的外部 HTTPS。API、MySQL、MinIO S3 通过内部网络访问。现有 `公网 IP:8091` 由 Certbot 和 Web/Nginx 提供 HTTPS，Web 的内部 HTTP 端口会跳转。沿用旧地址时先保留原入口，独立验证后再切换。阿里云安全组和维护端口仍由管理员配置。[现有公网入口](compose-server-deployment.md#公网-ip-的-https-接入)
+在 Coolify 的对应资源粘贴 Compose，按 env 示例配置环境级共享变量和资源变量。MySQL 原生数据库的凭据字段填写共享凭据的实际值。MySQL 已初始化后，面板中的密码值不会自动修改库内账号，必须同步账号密码并验证新连接。JWT 密钥独立保存。
 
-普通 Web 更新和已确认与现有数据库兼容的 API 更新可用滚动发布。应用通过内部端口接入代理，容器有就绪检查，机器留足新旧实例并存的资源。候选应用未就绪时保留旧实例。验收 API 使用 `/api/health/ready`。直接导入整个 Compose 项目不具备相同的应用级滚动行为。[Coolify 滚动发布条件](https://coolify.io/docs/applications/deployments/rolling-updates)
+MinIO 的命名卷由 Docker 管理实际目录，重建容器继续使用同一卷。首次创建资源后，在“持久化存储”确认或建立与 Compose 相同源路径和目标路径的许可证文件挂载，填写 Content 并保存，再启动服务。Coolify 将许可证保存到资源目录并挂入容器。更换卷名会使用另一份数据，删除卷会删除该卷中的对象。
 
-涉及数据库变更时，用一个发布任务暂停全部相关写入，创建配套恢复点，用候选 API 镜像执行 migration 和状态检查，再检查 API 就绪并开放 Web。停写后的失败保持维护状态。MySQL 可能仅提交部分 DDL，也可能迁移已完成而 API 启动失败。先核对迁移登记与实际表结构，再选择修正后启动新版，或恢复发布前的数据与镜像。恢复旧库前须核对恢复点之后是否已有新业务写入。[迁移中断处理](../../packages/database/docs/migration-safety.md#运行状态与中断)
+Web 只读挂载整个 `/etc/letsencrypt`，保留 `live/` 到 `archive/` 的软链接；HTTP 验证目录为 `/srv/easy-mes/acme-challenge`，挂到 `/var/www/acme`。新建环境须先准备匹配入口地址的证书和验证目录，再启动 Web。
 
-## 数据备份与换机恢复
+## 网络与端口
 
-MySQL 先保留全库逻辑导出。日常备份可由 Coolify 调度。有迁移的发布必须等本次停写窗口的 SQL 导出和附件快照都成功，才登记恢复点。记录数据库备份及校验和、附件快照 ID、业务桶名、发布前 API/Web digest 和 MySQL 版本。同一恢复点的数据与快照须配套保留，避免一个任务清理掉另一个仍需使用的版本。现有格式和保留规则见[配套备份手册](mysql-backup-restore.md)。
+首次部署前，在服务器创建 API/Web 共用的 Docker 网络。
 
-附件正文可用 rclone 同步到专用缓存，按恢复点另存对象键、内容摘要、MIME、自定义元数据和标签，再交给 restic 对文件快照去重。Backrest 可作为 restic 的可选管理界面。停写前可预同步正文，在同一停写窗口核对清单，补齐新增内容、属性变化，并在本次快照中反映已删除的对象。分段上传或服务端加密时，S3 ETag 可能不能用作正文的 MD5，这些对象的变更识别须独立验证。直接把现有全量导出交给 restic 仍会完整读取源桶，应分别记录仓库新增字节和源端读取量。[restic 文件快照](https://restic.readthedocs.io/en/stable/040_backup.html)
+```bash
+docker network create mes-switch-test-app
+```
 
-恢复 SQL 到新库并选取恢复点记录的应用镜像。在具有附件回收功能的版本，零引用附件可由管理员移入回收站并物理清理。当前桶健康时，按恢复库应有内容的附件记录核对对象键、大小及内容摘要。现存对象完整可复用，已物理清理或损坏的对象按快照恢复并验证。桶丢失或需要替换损坏对象时，在隔离桶恢复后再切换。回退后桶内多出的对象可以保留。回退库里已无登记的对象不会出现在附件页面，后续清理前须核对仍保留的恢复点。
+API 和 Web 的 Compose 都将该网络声明为 external。API 还通过 `DB_NETWORK` 加入 Coolify 数据库网络，通过 `STORAGE_NETWORK` 加入 MinIO 资源网络。这两个变量填写服务器已存在的 Docker 网络名，配置来源与示例见 [deploy.env.example](../deploy.env.example)。
 
-备份可先落本机。整盘损坏或换机需要有独立于原服务器、可读取的一套恢复材料。除数据库和附件外，保管已验证的镜像引用及拉取权限、Coolify 实例备份与对应 `APP_KEY`、应用和数据库凭据、备份仓库解密信息、许可证及所用 TLS 凭据。秘密单独加密保存。新机先准备私有网络、数据卷及必要的账号权限，恢复到隔离库和桶，使用匹配的镜像核验后再切流量。[Coolify 实例恢复](https://coolify.io/docs/core/backup-and-recovery/instance-restore)
+API 的 `DB_HOST` 填 MySQL 容器在数据库网络上的名称，`DB_PORT` 使用容器端口。Web 通过 `api:${API_PORT}` 访问 API，Nginx 使用 Docker DNS 跟随容器地址变化，Web 可先于 API 启动。API 就绪前，静态登录页可访问，业务请求和依赖 API 的 Web 健康检查仍会失败。
 
-## WSL 本地演练
+公网 Web 使用 `80/443`。MySQL 的维护端口为 `13306`，MinIO 控制台维护端口为 `19001`。API 与 MinIO S3 API 由容器网络访问。维护入口的公网可达范围由安全组和宿主机防火墙配置。
 
-本项目的本地演练使用用户已授权的 Docker Desktop 共享引擎。Coolify 对该引擎有管理权限，可以看见已有容器。操作限定在演练项目专用的容器、网络、卷、备份目录和本机端口内。开始前核对已用名称和端口。不修改、停止或清理日常开发资源，不执行引擎级 `prune`。所有业务数据和凭据均使用演练专用值。
+## 部署与换库
 
-1. 部署同一版本的 Web/API、MySQL 和对象存储，记下镜像标识。通过 HTTPS 登录，在测试业务记录绑定附件 A，保存文件摘要并建立恢复点。需要验证附件回收时，选择确实包含该功能的代码版本。
-2. 新增附件 B 后再备份，记录第二次源端读取量与备份仓库增量。故意发布就绪检查失败的无迁移镜像，确认旧版仍可访问，再核对旧业务记录。
-3. 将首个恢复点还原到新库和隔离桶，使用发布前镜像登录、下载 A 并比对摘要。在第二个恢复点核对 B。另在演练源中验证合法清理后仍可从对应快照恢复旧文件。记录停写时长及从空环境到能登录、下载所需时间。
-4. 在演练库的独立副本上模拟结构变更后候选 API 无法启动，确认发布停在维护状态、旧 API 没有恢复写入。按上一步恢复并再次校验，保留失败库用于核对。
+1. 选择已推送的 API/Web 版本，分别填写对应资源的 `API_IMAGE`、`WEB_IMAGE`。CI 的 `released` 标签记录镜像发布点，Coolify 中选定的镜像记录实际部署版本。
+2. 启动 MySQL 和 MinIO，确认健康检查通过并按初始化需求准备私有业务桶。首次业务库按[初始化手册](database-initialization.md)执行 migration、system seed 和管理员初始化。
+3. 部署 API 和 Web，验证 `https://<入口地址>/api/health/ready` 返回 200，数据库与对象存储状态均为 `up`，再登录管理端检查业务入口。
+4. 更换数据库时，先准备兼容数据库和账号授权，按[迁移安全](../../packages/database/docs/migration-safety.md)处理停写与数据核验。在 API 资源修改 `DB_HOST` 并重新部署；目标端口、库名或凭据不同则一并更新对应变量。重新验证 readiness、登录及业务数据。
+
+新镜像内置[当前 Nginx 模板](../../infra/nginx/default.conf.template)。云端旧 `drill-20261127-112256-41c11a98` Web 镜像使用 Coolify Compose 的只读 `configs` 覆盖模板；替换为新构建镜像时再移除该覆盖。只修改文件或环境变量后，需要重新部署相应资源才能载入新配置。
+
+已有库升级只运行 migration 和状态查询。涉及 schema 变化的发布先暂停全部相关写入，确认配套恢复点可用，再运行候选镜像的 migration。迁移或启动失败时保持停写，核对迁移登记与实际结构后再决定恢复方式。执行顺序与中断规则统一由[迁移安全](../../packages/database/docs/migration-safety.md)维护。
+
+## 证书续期
+
+将 [reload-web-tls.sh](../scripts/reload-web-tls.sh) 安装为 Certbot deploy hook。脚本中的 Web 容器名对应云端 Coolify Web 资源，资源重建为新 UUID 后须同步此名称。
+
+```bash
+install -o root -g root -m 750 ops/scripts/reload-web-tls.sh \
+  /etc/letsencrypt/renewal-hooks/deploy/easy-mes-reload
+```
+
+Certbot 的 `easy-mes` 证书使用 webroot `/srv/easy-mes/acme-challenge`。确认公网 HTTP 验证路径能读取该目录中的验证文件，普通 HTTP 请求跳转 HTTPS。续期钩子仅处理 `/etc/letsencrypt/live/easy-mes`，先校验 Nginx 配置再 reload，使运行中的 Web 使用更新后的证书。
+
+手动核对钩子时使用已签发证书的 lineage。
+
+```bash
+RENEWED_LINEAGE=/etc/letsencrypt/live/easy-mes \
+  /etc/letsencrypt/renewal-hooks/deploy/easy-mes-reload
+```
+
+## 备份与恢复边界
+
+MySQL 数据与附件对象共同组成业务恢复点，镜像、数据库连接、MinIO 凭据、许可证和 TLS 配置须能配套恢复。备份工具与定时调度在部署环境配置，仓库保留数据库迁移的停写、核验与失败恢复约定。恢复材料须在独立目标验证后用于切换，备份完成和 API 健康检查通过都不能代替业务数据与附件核对。[迁移安全](../../packages/database/docs/migration-safety.md)

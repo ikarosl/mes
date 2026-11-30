@@ -10,4 +10,6 @@ temp
 ai_output
 .env*
 !.env.example
+**/deploy.env
+**/*.license
 *.log

@@ -8,7 +8,7 @@ RUN pnpm install --frozen-lockfile && pnpm --filter @company/admin-web build
 FROM nginx:1.27-alpine AS runtime
 # 构建时只保存模板和默认值，实际端口由 Compose 在创建容器时传入。
 ENV API_PORT=3000 \
-    HTTPS_PORT=8091 \
+    HTTPS_PORT=443 \
     NGINX_ENVSUBST_FILTER="^(API_PORT|TLS_SERVER_NAME|HTTPS_PORT)$"
 COPY infra/nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/apps/admin-web/dist /usr/share/nginx/html

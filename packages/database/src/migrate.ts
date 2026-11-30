@@ -7,7 +7,7 @@ import { migrationErrorCode, runMigrations } from './migration-runner.js';
 // 服务器由 Compose 注入 DB_*，已有进程环境不会被 .env 覆盖。
 loadWorkspaceEnv();
 const migrations = await readMigrations();
-// 只负责运行迁移；停写和备份由 deploy-api.sh 在调用本入口之前完成。
+// 只负责运行迁移；调用前由部署操作确认停写与备份。
 const pool = createDatabasePool({ multipleStatements: true });
 try {
   const connection = await pool.getConnection();

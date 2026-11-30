@@ -27,12 +27,11 @@
 
 ## 数据库基线与发布恢复：待部署验收
 
-模块化初始化基线及旧链退役已批准；现行范围、不可变登记和失败保护见[迁移规则](../packages/database/docs/90-migration-order.md#初始化基线)。备份、恢复、手动维护和半月任务的操作边界由[MySQL 运维手册](../ops/runbooks/mysql-backup-restore.md)维护，代码与本地验证不代替目标服务器验收。
+模块化初始化基线及旧链退役已批准，见[迁移规则](../packages/database/docs/90-migration-order.md#初始化基线)。部署入口见 [Coolify 手册](../ops/runbooks/coolify-single-server.md)。
 
-- [ ] 在部署环境完成基线旧库拒绝与空库切换、发布前备份、迁移中断保持停写、独立库恢复及匹配应用恢复演练；核对所需业务数据和附件是否已完整保留，未明确重建的现有环境不自动清库。
-- [ ] 修复单句 `SIGNAL` 触发器的备份恢复风险：当前 MySQL 8.4 `mysqldump` 会把部分定义的末尾分号包入版本注释，恢复报 `1064`。正式备份／恢复入口须验证可执行的导出形式，并保留触发器正文、DEFINER、SQL_MODE、字符集与执行顺序；不能以导出成功替代恢复验证，或修改已执行 migration 绕过。所有者见 [MySQL 运维手册](../ops/runbooks/mysql-backup-restore.md)。
-- [ ] 部署验收 MySQL／MinIO 配套备份与隔离恢复、各保留最近 3 份定时／发布备份、QQ 邮箱 SMTP 失败提醒；在服务器启用并验收半月任务。半月间隔的数据损失已接受，异地副本手动维护，不实现自动同步；半月备份不等于具备任意时点恢复能力。
-- [ ] 凌晨自动部署尚未实施：保留手动入口，按[发布手册](../ops/runbooks/compose-server-deployment.md)的自动发布前置条件，确定批准记录、镜像预下载、UTC+8 维护窗口及关键业务检查后再接入；错过窗口跳过，不补发。
+- [ ] 验证旧库拒绝空库基线、迁移中断后的停写与恢复。在隔离库还原配套备份，切换 API 的 `DB_HOST` 后核对同一条业务记录和附件。
+- [ ] 解决 MySQL 8.4 单句 `SIGNAL` 触发器的导出回放风险。部分 `mysqldump` 输出把末尾分号包入版本注释，恢复时报 `1064`。恢复需保留触发器正文、DEFINER、SQL_MODE、字符集和执行顺序，见[迁移安全](../packages/database/docs/migration-safety.md)。
+- [ ] 凌晨自动部署仍待确定批准记录、镜像预下载、UTC+8 维护窗口和关键业务检查。当前由 Coolify 手动部署。
 
 ## 规格书与系统模板：待正式测试
 

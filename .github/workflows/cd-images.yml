@@ -29,7 +29,6 @@ jobs:
     outputs:
       api_changed: ${{ steps.changes.outputs.api_changed }}
       web_changed: ${{ steps.changes.outputs.web_changed }}
-      control_changed: ${{ steps.changes.outputs.control_changed }}
     steps:
       - name: Check out the CI-verified commit with history
         uses: actions/checkout@v6
@@ -59,16 +58,12 @@ jobs:
         env:
           API_CHANGED: ${{ steps.changes.outputs.api_changed }}
           WEB_CHANGED: ${{ steps.changes.outputs.web_changed }}
-          CONTROL_CHANGED: ${{ steps.changes.outputs.control_changed }}
-          AUTO_DEPLOY_ENABLED: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
         run: |
           {
             echo "### Release impact"
             echo
             echo "- API image changed: \`$API_CHANGED\`"
             echo "- Web image changed: \`$WEB_CHANGED\`"
-            echo "- Server control files changed: \`$CONTROL_CHANGED\`"
-            echo "- Automatic server deployment enabled: \`$AUTO_DEPLOY_ENABLED\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish-api:
@@ -202,8 +197,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   record-release:
-    needs: deploy-test-server
-    if: needs.deploy-test-server.result == 'success'
+    needs: [detect-changes, publish-api, publish-web]
+    if: >-
+      always() &&
+      needs.detect-changes.result == 'success' &&
+      (needs.publish-api.result == 'success' || needs.publish-api.result == 'skipped') &&
+      (needs.publish-web.result == 'success' || needs.publish-web.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -216,146 +215,9 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Record the successful release point
+      - name: Record the successful image publication point
         env:
           RELEASE_SHA: ${{ inputs.head_sha }}
         run: |
           git tag -f released "$RELEASE_SHA"
           git push origin "refs/tags/released" --force
-
-  deploy-test-server:
-    needs: [detect-changes, publish-api, publish-web]
-    # 默认只构建镜像；仓库 Actions 变量显式开启后才同步控制文件和部署服务器。
-    if: >-
-      always() &&
-      vars.AUTO_DEPLOY_ENABLED == 'true' &&
-      needs.detect-changes.result == 'success' &&
-      (needs.publish-api.result == 'success' || needs.publish-api.result == 'skipped') &&
-      (needs.publish-web.result == 'success' || needs.publish-web.result == 'skipped') &&
-      (needs.detect-changes.outputs.control_changed == 'true' ||
-       needs.publish-api.outputs.digest != '' ||
-       needs.publish-web.outputs.digest != '')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      DEPLOY_HOST: ${{ secrets.SSH_DEPLOY_HOST }}
-      DEPLOY_PORT: ${{ secrets.SSH_DEPLOY_PORT }}
-      DEPLOY_USER: ${{ secrets.SSH_DEPLOY_USER_NAME || secrets.SSH_DEPLOY_USER_NAME }}
-      SSH_PRIVATE_KEY: ${{ secrets.SSH_DEPLOY_SECRET }}
-      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-      CONTROL_CHANGED: ${{ needs.detect-changes.outputs.control_changed }}
-      API_DIGEST: ${{ needs.publish-api.outputs.digest }}
-      WEB_DIGEST: ${{ needs.publish-web.outputs.digest }}
-      RELEASE_SHA: ${{ inputs.head_sha }}
-    steps:
-      - name: Check out server control files
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ env.RELEASE_SHA }}
-          persist-credentials: false
-
-      - name: Configure verified SSH access
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          fail() {
-            echo "::error::$1"
-            exit 1
-          }
-
-          [[ -n "$DEPLOY_HOST" ]] || fail 'SSH_DEPLOY_HOST is empty.'
-          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9._-]+$ ]] || fail 'SSH_DEPLOY_HOST has an unsupported format.'
-          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] || fail 'SSH_DEPLOY_PORT must be numeric.'
-          (( DEPLOY_PORT >= 1 && DEPLOY_PORT <= 65535 )) || fail 'SSH_DEPLOY_PORT is outside 1-65535.'
-          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || fail 'SSH deployment username has an unsupported format.'
-          [[ -n "$SSH_PRIVATE_KEY" ]] || fail 'SSH_DEPLOY_SECRET is empty.'
-          [[ -n "$SSH_KNOWN_HOSTS" ]] || fail 'SSH_KNOWN_HOSTS is empty.'
-
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$HOME/.ssh/easy_mes_deploy"
-          chmod 600 "$HOME/.ssh/easy_mes_deploy"
-          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
-          ssh-keygen -y -f "$HOME/.ssh/easy_mes_deploy" >/dev/null || \
-            fail 'SSH_DEPLOY_SECRET is not a readable, unencrypted OpenSSH private key.'
-
-          known_host_target="$DEPLOY_HOST"
-          if [[ "$DEPLOY_PORT" != '22' ]]; then
-            known_host_target="[$DEPLOY_HOST]:$DEPLOY_PORT"
-          fi
-          ssh-keygen -F "$known_host_target" -f "$HOME/.ssh/known_hosts" >/dev/null || \
-            fail 'SSH_KNOWN_HOSTS has no entry matching SSH_DEPLOY_HOST and SSH_DEPLOY_PORT.'
-
-          ssh -i "$HOME/.ssh/easy_mes_deploy" \
-            -p "$DEPLOY_PORT" \
-            -o BatchMode=yes \
-            -o ConnectTimeout=15 \
-            -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" true || \
-            fail 'Verified SSH connection failed; check host reachability, authorized_keys, and the deployment username.'
-
-      - name: Synchronize changed server control files
-        # 只同步运行控制文件，服务器上的 deploy.env 由管理员维护。
-        if: env.CONTROL_CHANGED == 'true'
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          remote="$DEPLOY_USER@$DEPLOY_HOST"
-          bundle="/tmp/easy-mes-control-$RELEASE_SHA"
-          ssh_args=(-i "$HOME/.ssh/easy_mes_deploy" -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes)
-          scp_args=(-i "$HOME/.ssh/easy_mes_deploy" -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes)
-
-          printf -v remote_command 'umask 077; install -d -m 700 %q' "$bundle"
-          printf '%s\n' "$remote_command" | ssh "${ssh_args[@]}" "$remote" bash -se
-          scp "${scp_args[@]}" \
-            infra/compose/compose.prod.yml \
-            ops/scripts/deploy-api.sh \
-            ops/scripts/deploy-web.sh \
-            ops/scripts/apply-control.sh \
-            ops/scripts/mysql-backup-common.sh \
-            ops/scripts/minio-backup-common.sh \
-            ops/scripts/minio-backup.mjs \
-            ops/scripts/restore-minio.sh \
-            ops/scripts/notify-backup-failure.sh \
-            ops/scripts/backup-mysql.sh \
-            ops/scripts/restore-mysql.sh \
-            ops/scripts/resume-api.sh \
-            ops/config/systemd/easy-mes-mysql-backup.service \
-            ops/config/systemd/easy-mes-mysql-backup.timer \
-            "$remote:$bundle/"
-          printf -v remote_command 'sudo -n /opt/easy-mes/apply-control.sh %q' "$RELEASE_SHA"
-          printf '%s\n' "$remote_command" | ssh "${ssh_args[@]}" "$remote" bash -se
-
-      - name: Deploy changed image digests
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          remote="$DEPLOY_USER@$DEPLOY_HOST"
-          ssh_args=(-i "$HOME/.ssh/easy_mes_deploy" -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes)
-
-          if [[ -n "$API_DIGEST" ]]; then
-            [[ "$API_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-            # 和手动发布共用入口：脚本内先完整备份，成功后才迁移并切换 API。
-            # 不把备份单独放在 CI 步骤中，以免手动调用漏备份或两步之间恢复写入。
-            printf -v remote_command 'sudo -n /opt/easy-mes/deploy-api.sh %q' "$API_DIGEST"
-            printf '%s\n' "$remote_command" | ssh "${ssh_args[@]}" "$remote" bash -se
-          fi
-          if [[ -n "$WEB_DIGEST" ]]; then
-            # API 发布失败会中止上述步骤；只有成功后才继续发布本次受影响的 Web。
-            [[ "$WEB_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-            printf -v remote_command 'sudo -n /opt/easy-mes/deploy-web.sh %q' "$WEB_DIGEST"
-            printf '%s\n' "$remote_command" | ssh "${ssh_args[@]}" "$remote" bash -se
-          fi
-
-      - name: Write deployment summary
-        if: success()
-        shell: bash
-        run: |
-          {
-            echo "### Test server deployed"
-            echo
-            echo "- Revision: \`$RELEASE_SHA\`"
-            echo "- Control files synchronized: \`$CONTROL_CHANGED\`"
-            echo "- API digest: \`${API_DIGEST:-unchanged}\`"
-            echo "- Web digest: \`${WEB_DIGEST:-unchanged}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
