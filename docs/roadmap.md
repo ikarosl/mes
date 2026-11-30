@@ -27,7 +27,7 @@
 
 ## 数据库基线与发布恢复：待部署验收
 
-模块化初始化基线及旧链退役已批准，见[迁移规则](../packages/database/docs/90-migration-order.md#初始化基线)。部署入口见 [Coolify 手册](../ops/runbooks/coolify-single-server.md)。
+模块化初始化基线及旧链退役已批准，见[迁移规则](../packages/database/docs/90-migration-order.md#初始化基线)。部署入口见 [Coolify 手册](../infra/runbooks/coolify-single-server.md)。
 
 - [ ] 验证旧库拒绝空库基线、迁移中断后的停写与恢复。在隔离库还原配套备份，切换 API 的 `DB_HOST` 后核对同一条业务记录和附件。
 - [ ] 解决 MySQL 8.4 单句 `SIGNAL` 触发器的导出回放风险。部分 `mysqldump` 输出把末尾分号包入版本注释，恢复时报 `1064`。恢复需保留触发器正文、DEFINER、SQL_MODE、字符集和执行顺序，见[迁移安全](../packages/database/docs/migration-safety.md)。
@@ -329,4 +329,4 @@
 
 - [ ] 发布、备份恢复与迁移中断的目标服务器验收见[数据库基线与发布恢复](#数据库基线与发布恢复待部署验收)；手册存在不代表恢复演练已经完成。
 - [ ] 补齐 MySQL 连接耗尽、对象存储／Redis 不可用及磁盘空间不足的排障手册。
-- [ ] 补齐 JWT 密钥轮换及安全事件处理手册；入口由[运维手册](../ops/runbooks/README.md)维护。
+- [ ] 补齐 JWT 密钥轮换及安全事件处理手册，入口由[运维手册](../infra/runbooks/README.md)维护。

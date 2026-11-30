@@ -6,8 +6,8 @@ coverage/
 .env
 .env.production
 .env.*.local
-infra/compose/secrets/*.license
-ops/deploy.env
+infra/**/*.license
+deploy.env
 *.log
 claude.md
 ai_output/

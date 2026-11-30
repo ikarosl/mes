@@ -40,7 +40,7 @@ corepack pnpm exec turbo watch dev:serve --filter=@company/api --env-mode=loose
 - `pnpm db:migrate:status`：查询当前环境的迁移状态。
 - `pnpm db:seed:demo`：显式加载演示数据，要求 `ALLOW_DEMO_SEED=1` 和独立 `DEMO_USER_PASSWORD`；不自动进入初始化、生产部署或 CI。
 
-各运行器及源码／构建产物入口见[数据库包](packages/database/README.md)，服务器初始化见[运维手册](ops/runbooks/database-initialization.md)，演示账号和重复加载边界见[演示数据](packages/database/demo/README.md)。真实 MySQL 集成测试的专用库、环境变量及命令见[测试策略](docs/testing-strategy.md#业务-mysql-integration)。
+各运行器及源码／构建产物入口见[数据库包](packages/database/README.md)，服务器初始化见[运维手册](infra/runbooks/database-initialization.md)，演示账号和重复加载边界见[演示数据](packages/database/demo/README.md)。真实 MySQL 集成测试的专用库、环境变量及命令见[测试策略](docs/testing-strategy.md#业务-mysql-integration)。
 
 基于演示数据、通过业务 API 准备采购与来料质检场景，见[场景数据工具](tools/demo/README.md)。工程脚本、场景工具与本地临时文件的职责划分见[编码规范](docs/coding-standards.md#工程脚本与临时文件)。
 
@@ -68,4 +68,4 @@ pnpm verify
 - 测试策略：[docs/testing-strategy.md](docs/testing-strategy.md)
 - 产品范围：[docs/product-scope.md](docs/product-scope.md)
 - 路线图：[docs/roadmap.md](docs/roadmap.md)
-- 运维入口：[ops/README.md](ops/README.md)
+- [镜像构建与部署运维](infra/README.md)

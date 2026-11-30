@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      image_tag: ${{ steps.tag.outputs.image_tag }}
       api_changed: ${{ steps.changes.outputs.api_changed }}
       web_changed: ${{ steps.changes.outputs.web_changed }}
     steps:
@@ -44,6 +45,12 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      - name: Determine the image version from the verified checkout
+        id: tag
+        run: |
+          image_tag=$(node scripts/build-image.mjs --print-tag)
+          echo "image_tag=$image_tag" >> "$GITHUB_OUTPUT"
 
       - run: pnpm install --frozen-lockfile
 
@@ -76,6 +83,7 @@ jobs:
     env:
       IMAGE_NAME: ${{ secrets.DOCKER_HUB_USERNAME }}/easy-mes-api
       IMAGE_SHA: ${{ inputs.head_sha }}
+      IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
     steps:
       - name: Validate Docker Hub credentials
         env:
@@ -109,7 +117,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.IMAGE_NAME }}:git-${{ env.IMAGE_SHA }}
+            ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
             ${{ env.IMAGE_NAME }}:latest
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -127,7 +135,7 @@ jobs:
             echo "### API image published"
             echo
             echo "- Image: \`$IMAGE_NAME\`"
-            echo "- Commit tag: \`git-$IMAGE_SHA\`"
+            echo "- Version tag: \`$IMAGE_TAG\`"
             echo "- Digest: \`$IMAGE_DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -141,6 +149,7 @@ jobs:
     env:
       IMAGE_NAME: ${{ secrets.DOCKER_HUB_USERNAME }}/easy-mes-web
       IMAGE_SHA: ${{ inputs.head_sha }}
+      IMAGE_TAG: ${{ needs.detect-changes.outputs.image_tag }}
     steps:
       - name: Validate Docker Hub credentials
         env:
@@ -174,7 +183,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.IMAGE_NAME }}:git-${{ env.IMAGE_SHA }}
+            ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
             ${{ env.IMAGE_NAME }}:latest
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -192,7 +201,7 @@ jobs:
             echo "### Web image published"
             echo
             echo "- Image: \`$IMAGE_NAME\`"
-            echo "- Commit tag: \`git-$IMAGE_SHA\`"
+            echo "- Version tag: \`$IMAGE_TAG\`"
             echo "- Digest: \`$IMAGE_DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
 

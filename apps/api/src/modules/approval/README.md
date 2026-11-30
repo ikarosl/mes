@@ -39,7 +39,7 @@
 
 ## 开发验证与手工验收
 
-初始化与演示数据使用[统一数据库入口](../../../../../ops/runbooks/database-initialization.md)，升级／回滚前置条件见[迁移安全](../../../../../packages/database/docs/migration-safety.md)。开发重置不得伪造不存在的人工审批证据。
+初始化与演示数据使用[统一数据库入口](../../../../../infra/runbooks/database-initialization.md)，升级／回滚前置条件见[迁移安全](../../../../../packages/database/docs/migration-safety.md)。开发重置不得伪造不存在的人工审批证据。
 
 相邻测试验证角色／指定用户／业务来源三选一、字符串 ID、节点与版本命令、拒绝客户端授权字段、接口权限和实时资格解析。真实 MySQL 套件验证节点共享待办、动态成员及指定用户资格、分页/历史范围、单节点并发决定、事务回滚和迁移约束。
 

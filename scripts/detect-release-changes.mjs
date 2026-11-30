@@ -12,6 +12,7 @@ const BOTH_COMPONENT_INPUTS = new Set([
   'package.json',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
+  'scripts/build-image.mjs',
   'tsconfig.base.json',
   'turbo.json',
 ]);

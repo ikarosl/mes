@@ -58,8 +58,7 @@
 
 ## 运维
 
-- [运维入口](../ops/README.md)
-- [服务器 Runbooks](../ops/runbooks/README.md)
+- [镜像构建与部署运维](../infra/README.md)
 
 ## ADR
 
