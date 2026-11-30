@@ -7,11 +7,12 @@ Coolify 管理同一台服务器上的 Web、API、MySQL 和 MinIO。Web 容器�
 | Coolify 资源 | 仓库配置 | 职责 |
 | --- | --- | --- |
 | MySQL 原生数据库 | 面板中的数据库设置 | MySQL 8.4、数据库账号、初始库和持久化卷 |
+| MySQL Compose（新实例可选） | [mysql.yml](../compose/coolify/mysql.yml) | MySQL 8.4、独立命名卷，通过 API 所在的数据库网络提供 `3306` |
 | MinIO Compose | [minio.yml](../compose/coolify/minio.yml) | 对象存储、命名数据卷及许可证文件 |
 | API Compose | [api.yml](../compose/coolify/api.yml) | 拉取预构建 API 镜像并注入运行变量 |
 | Web Compose | [web.yml](../compose/coolify/web.yml) | 拉取预构建 Web 镜像，挂载证书，默认发布 `80:80` 和 `443:443` |
 
-在 Coolify 的对应资源粘贴 Compose，根据 env 示例填写环境级共享变量、资源变量和 MySQL 原生数据库字段。
+使用模板建立第二个数据库时，在同一环境新建「Docker Compose Empty」资源，粘贴 `mysql.yml`，按 env 示例的 MySQL Compose 分组填写变量。每个新资源使用自己的数据卷，模板只提供内网连接，可与发布 `13306` 的原库并行运行。切库时从新资源的「预览生成的 Compose」核对 `mysql` 服务的 `container_name`，将这个唯一名称用作 API 的 `DB_HOST`。
 
 MinIO 的命名卷由 Docker 管理实际目录，重建容器继续使用同一卷。首次创建资源后，在“持久化存储”确认或建立与 Compose 相同源路径和目标路径的许可证文件挂载，填写 Content 并保存，再启动服务。Coolify 将许可证保存到资源目录并挂入容器。更换卷名会使用另一份数据，删除卷会删除该卷中的对象。
 
